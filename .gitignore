@@ -1,0 +1,22 @@
+# 运行产物
+logs/
+shots/
+apk/out/
+*.idsig
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 签名证书：只在本地保留（如需多机一致构建，请自行备份 apk/debug.keystore）
+apk/debug.keystore
+
+# 系统 / 编辑器
+Thumbs.db
+desktop.ini
+.DS_Store
+.idea/
+.vscode/
+*.iml

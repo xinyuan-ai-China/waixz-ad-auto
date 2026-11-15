@@ -1,0 +1,5 @@
+{
+  "serial": "127.0.0.1:7555",
+  "adb_path": "E:\\MuMu\\nx_main\\adb.exe",
+  "note": "serial 就是 MuMu 的 ADB 端口；MuMu 12 单开默认为 127.0.0.1:7555，多开实例依次为 7556/7557…"
+}

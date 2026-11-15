@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">外星仔自动看广告</string>
+    <string name="service_label">外星仔自动看广告</string>
+    <string name="service_desc">在外星仔加速器中自动点击「看广告 领时长」，看完后关闭广告并校验时长是否到账。仅在你手动开启时工作。</string>
+</resources>

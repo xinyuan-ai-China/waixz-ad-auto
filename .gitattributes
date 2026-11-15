@@ -1,0 +1,15 @@
+# 统一换行，避免 Windows / Linux 互相改文件
+* text=auto eol=crlf
+
+# Python 统一 LF
+*.py  text eol=lf
+*.md  text eol=lf
+
+# .bat 是 GBK 编码（Windows 中文版 cmd 要求），不要让 git 改动它的字节
+*.bat -text
+
+# 二进制文件
+*.apk      binary
+*.png      binary
+*.keystore binary
+*.dex      binary
