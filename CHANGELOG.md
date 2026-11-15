@@ -30,5 +30,7 @@
 
 **构建**
 
-- 无 Gradle 构建脚本 `apk/build.ps1`（aapt2 → javac → d8 → zipalign → apksigner）；
-- 便携工具链：JDK 17 + build-tools 35 + android-35 平台包。
+- 无 Gradle 构建脚本 `apk/build.ps1`（Windows）/ `apk/build.sh`（Linux/macOS/Git Bash）：
+  aapt2 → javac → d8 → zipalign → apksigner；
+- 便携工具链：JDK 17 + build-tools 35 + android-35 平台包；
+- GitHub Actions `.github/workflows/build-apk.yml`：推 tag 自动构建并发 Release。

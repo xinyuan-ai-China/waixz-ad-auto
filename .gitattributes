@@ -4,6 +4,8 @@
 # Python 统一 LF
 *.py  text eol=lf
 *.md  text eol=lf
+*.sh  text eol=lf
+*.yml text eol=lf
 
 # .bat 是 GBK 编码（Windows 中文版 cmd 要求），不要让 git 改动它的字节
 *.bat -text

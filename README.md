@@ -154,7 +154,8 @@ python waixingzai_ads.py --ads 5 --hold 60
 │  ├─ waixz-farm.apk     已签名安装包（无障碍服务版，跑在模拟器里）
 │  ├─ src/               AdsService.java（状态机）、MainActivity.java、Farm.java
 │  ├─ res/               UI 资源
-│  ├─ build.ps1          无 Gradle 构建脚本（aapt2 → javac → d8 → 签名）
+│  ├─ build.ps1          无 Gradle 构建脚本（Windows：aapt2 → javac → d8 → 签名）
+│  ├─ build.sh           同上，Linux/macOS/Git Bash 版（GitHub Actions 也用它）
 │  └─ debug.keystore     签名证书（保持一致，重装不用卸载）
 ├─ waixingzai_ads.py     主程序（状态机 + 主循环）
 ├─ adbkit.py             ADB / uiautomator dump 封装，按 text、resource-id、bounds 查找节点
@@ -200,7 +201,30 @@ apk/waixz-farm.apk   入库，配合 GitHub Release 作为更新包
 logs/ shots/ apk/out/  运行产物，不入库
 ```
 
-### 发一个新版本（三步）
+### 发一个新版本
+
+**方式 A：让 GitHub 自动构建（推荐，什么都不用装）**
+
+```powershell
+git add -A
+git commit -m "v1.0.1: 修复 xxx"
+git tag v1.0.1
+git push origin main --tags      # 推 tag 就会触发 Actions
+```
+
+`.github/workflows/build-apk.yml` 会自动：装 JDK17 + Android SDK → 用 `apk/build.sh` 构建 →
+用仓库 Secret `ANDROID_KEYSTORE_BASE64` 里的证书签名 → 把 `waixz-farm.apk` 挂到对应 Release。
+
+- 版本号不用改：`v1.0.1` → `versionName=1.0.1`、`versionCode=10001`，由 tag 自动换算。
+- 也可以在 Actions 页面手动 `Run workflow`，只产出构建产物（artifact），不发 Release。
+- 换了签名证书要同步更新 Secret：
+
+```powershell
+$b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("apk\debug.keystore"))
+gh secret set ANDROID_KEYSTORE_BASE64 --body $b64
+```
+
+**方式 B：本地构建（需要 Windows + 便携工具链）**
 
 ```powershell
 # 1. 改版本号：apk/AndroidManifest.xml 的 versionCode/versionName
@@ -217,6 +241,9 @@ git tag v1.0.1
 git push origin main --tags
 gh release create v1.0.1 apk/waixz-farm.apk --title "v1.0.1" --notes "更新说明"
 ```
+
+> macOS / Linux / Git Bash 上等价于 `build.ps1` 的是 `apk/build.sh`，用法：
+> `ANDROID_SDK_ROOT=/path/to/sdk KEYSTORE=apk/debug.keystore bash apk/build.sh`
 
 ### 换台电脑怎么继续用
 
