@@ -34,7 +34,11 @@ public class AdsService extends AccessibilityService {
 
     private static final String TARGET = Farm.TARGET_PKG;
     private static final Pattern REMAIN = Pattern.compile("再看\\s*(\\d+)\\s*秒");
+    private static final Pattern BROWSE = Pattern.compile("浏览\\s*(\\d+)\\s*秒");
     private static final Pattern COUNTDOWN = Pattern.compile("(\\d+)\\s*s?\\s*后获取奖励");
+    private static final String[] EXIT_BUTTONS = {
+            "残忍离开", "坚持退出", "关闭广告", "放弃奖励", "直接关闭", "退出广告"
+    };
     private static final String[] LANDING = {"不感兴趣", "立即打开", "立即下载", "查看详情"};
     private static final String[] REWARD = {"领取奖励", "立即领取", "开心收下"};
 
@@ -56,6 +60,7 @@ public class AdsService extends AccessibilityService {
     private long lastDoneLog;
     private boolean adSeen;
     private double startMinutes;
+    private double knownMinutes = -1;
     private String homePkg;
 
     private boolean ticking = false;
@@ -210,8 +215,16 @@ public class AdsService extends AccessibilityService {
             return;
         }
 
+        // 对账：奖励可能晚几秒才到账（或上一条广告退出时被漏记），
+        // 回到首页时只要时长比已知值增加了，就补记，绝不把奖励落在地上。
+        reconcileMinutes(nodes);
+
         AccessibilityNodeInfo btn = byIdSuffix(nodes, "UIADSubmit");
         if (btn != null && now - lastClickBtn > 5000) {
+            if (containsText(nodes, "加载失败") && now - lastClickBtn < 60000) {
+                Farm.phaseText = "广告加载失败，等待重试";
+                return;
+            }
             // 今日三个阶段的广告都看完了，按钮会变成「今日广告已看完，请明日再来」
             if (containsText(nodes, "明日再来") || containsText(nodes, "今日广告已看完")) {
                 Farm.phaseText = "今日广告已看完";
@@ -223,10 +236,12 @@ public class AdsService extends AccessibilityService {
                 Farm.prefs(this).edit().putBoolean("running", false).apply();
                 return;
             }
-            if (containsText(nodes, "已完成") && now - lastDoneLog > 60000) {
-                lastDoneLog = now;
+            if (containsText(nodes, "已完成")) {
                 Farm.phaseText = "本阶段广告已看完";
-                Farm.log("按钮已显示「已完成」，等待下一阶段或明天");
+                if (now - lastDoneLog > 60000) {
+                    lastDoneLog = now;
+                    Farm.log("按钮已显示「已完成」，等待下一阶段或明天");
+                }
                 return;
             }
             startMinutes = readMinutes(nodes);
@@ -250,16 +265,21 @@ public class AdsService extends AccessibilityService {
     // ------------------------------------------------------------ 广告页处理
     private void handleAd(List<AccessibilityNodeInfo> nodes, long now) {
         String blob = joinText(nodes);
+        // 各家 SDK 常把一句话拆成多个 TextView（如「再看」「11秒」「，即可获得」「奖励」），
+        // 去掉分隔符后再匹配才能认出来，否则会一直漏掉退出弹窗。
+        String flat = flat(blob);
+
         String sig = blob.length() > 160 ? blob.substring(0, 160) : blob;
         if (!sig.equals(lastSig)) {
             lastSig = sig;
             lastChange = now;
         }
 
-        // 0) 广告自带的倒计时（Sigmob：15s后获取奖励）→ 用它校准可跳过的时刻
-        Matcher cd = COUNTDOWN.matcher(blob);
-        if (cd.find()) {            int left = parseInt(cd.group(1));
-            if (left > 0) {
+        // 0) 广告自带倒计时（Sigmob「15s后获取奖励」）→ 校准可跳过时刻
+        Matcher cd = COUNTDOWN.matcher(flat);
+        if (cd.find()) {
+            int left = parseInt(cd.group(1));
+            if (left > 0 && left < 300) {
                 long done = now + left * 1000L + 1500;
                 if (done > skipAllowedAt) {
                     skipAllowedAt = done;
@@ -268,52 +288,41 @@ public class AdsService extends AccessibilityService {
             }
         }
 
-        // 1) 「要放弃领取奖励吗」弹窗（Sigmob / 穿山甲都可能有）
-        if (blob.contains("放弃领取奖励") || blob.contains("放弃奖励")) {
-            if (now - lastSkipTap > 2500) {
-                boolean finished = !cd.reset(blob).find() || parseInt(cd.group(1)) <= 0;
-                if (!finished && extraWaits < 3) {
+        // 1) 退出广告的确认弹窗：必须先处理，否则后面点「跳过」全点在弹窗背后，
+        //    上一条广告的奖励就永远领不到。
+        //    快手：「再看 X 秒，即可获得奖励 / 留下看看 / 残忍离开」
+        //    穿山甲：「坚持退出」  Sigmob：「要放弃领取奖励吗 / 继续观看 / 关闭广告」
+        if (isExitDialog(flat)) {
+            if (now - lastSkipTap > 2000) {
+                int left = remainSeconds(flat);
+                if (left > 8 && extraWaits < 3 && tapText(nodes, "继续观看")) {
                     extraWaits++;
-                    if (tapText(nodes, "继续观看")) {
+                    lastSkipTap = now;
+                    lastChange = now;
+                    skipAllowedAt = now + left * 1000L + 2000;
+                    Farm.log("还差 " + left + " 秒，点「继续观看」");
+                    return;
+                }
+                for (String k : EXIT_BUTTONS) {
+                    if (tapText(nodes, k)) {
                         lastSkipTap = now;
                         lastChange = now;
-                        Farm.log("还没看够，点「继续观看」");
+                        Farm.log("点「" + k + "」退出广告，奖励照发");
                         return;
                     }
-                }
-                if (tapText(nodes, "关闭广告")) {
-                    lastSkipTap = now;
-                    Farm.log("点「关闭广告」（已看够，奖励照发）");
-                    return;
-                }
-                if (tapText(nodes, "坚持退出")) {
-                    lastSkipTap = now;
-                    Farm.log("点「坚持退出」（奖励照发）");
-                    return;
                 }
             }
             return;
         }
 
         // 2) 「再看 X 秒可得奖励」→ 视频被暂停了，点继续观看并补足时间
-        Matcher m = REMAIN.matcher(blob);
-        if (blob.contains("坚持退出") && m.find()) {
-            int remain = parseInt(m.group(1));
-            if (remain > 0 && extraWaits < 3) {
-                extraWaits++;
-                Farm.log("还差 " + remain + " 秒，继续观看");
-                if (tapText(nodes, "继续观看")) {
-                    skipAllowedAt = now + remain * 1000L + 2500;
-                    return;
-                }
-            }
-            if (now - lastSkipTap > 3000) {
-                Farm.log("点「坚持退出」（奖励照发）");
-                if (tapText(nodes, "坚持退出")) {
-                    lastSkipTap = now;
-                    return;
-                }
-            }
+        int remain = remainSeconds(flat);
+        if (remain > 0 && extraWaits < 3 && tapText(nodes, "继续观看")) {
+            extraWaits++;
+            skipAllowedAt = now + remain * 1000L + 2500;
+            lastChange = now;
+            Farm.log("还差 " + remain + " 秒，点「继续观看」");
+            return;
         }
 
         // 3) 结束页领奖按钮：只在文字完全一致时点，避免点到「要放弃领取奖励吗」
@@ -328,9 +337,9 @@ public class AdsService extends AccessibilityService {
         // 4) 广告落地页 / 详情页：页面上还有「跳过」说明仍在广告播放页，不能当落地页返回
         boolean hasSkip = containsText(nodes, "跳过");
         boolean landing = false;
-        if (!hasSkip && !cd.reset(blob).find()) {
+        if (!hasSkip && !cd.reset(flat).find()) {
             for (String k : LANDING) {
-                if (blob.contains(k)) {
+                if (flat.contains(k)) {
                     landing = true;
                     break;
                 }
@@ -355,7 +364,7 @@ public class AdsService extends AccessibilityService {
             return;
         }
 
-        // 5) 看够时长后点跳过（先找「跳过」文字，再找顶部关闭图标，最后盲点）
+        // 5) 看够时长后点跳过（弹窗会在下一轮被第 1 步接住）
         if (now >= skipAllowedAt && now - lastSkipTap > 4500) {
             if (tapText(nodes, "跳过")) {
                 skipTaps++;
@@ -377,15 +386,77 @@ public class AdsService extends AccessibilityService {
             return;
         }
 
-        // 6) 卡死检测：时间放宽，先靠「跳过」自救，实在不动才放弃
+        // 6) 卡死检测：先靠「跳过」自救，实在不动才放弃
         long sinceChange = now - lastChange;
         if (sinceChange > 150000) {
             abort("广告页卡死");
         }
     }
 
+    private static String flat(String blob) {
+        StringBuilder sb = new StringBuilder(blob.length());
+        for (int i = 0; i < blob.length(); i++) {
+            char c = blob.charAt(i);
+            if (c == '|' || c == ' ' || c == '\n' || c == '\u00a0') {
+                continue;
+            }
+            sb.append(c);
+        }
+        return sb.toString();
+    }
+
+    private static boolean isExitDialog(String flat) {
+        for (String k : EXIT_BUTTONS) {
+            if (flat.contains(k)) {
+                return true;
+            }
+        }
+        return flat.contains("放弃领取") || flat.contains("放弃本次") || flat.contains("不看了");
+    }
+
+    private static int remainSeconds(String flat) {
+        Matcher m = REMAIN.matcher(flat);
+        if (m.find()) {
+            return parseInt(m.group(1));
+        }
+        Matcher b = BROWSE.matcher(flat);
+        if (b.find()) {
+            return parseInt(b.group(1));
+        }
+        return 0;
+    }
+
+    /** 回首页时补记奖励：奖励可能晚到账，或上一轮广告退出时漏记。 */
+    private void reconcileMinutes(List<AccessibilityNodeInfo> nodes) {
+        double m = readMinutes(nodes);
+        if (m <= 0) {
+            return;
+        }
+        if (knownMinutes >= 0 && m > knownMinutes + 0.9) {
+            double gained = m - knownMinutes;
+            Farm.successCount++;
+            Farm.gainedMinutes += gained;
+            Farm.log("上一轮广告奖励到账 +" + (int) Math.round(gained) + " 分钟（当前 "
+                    + fmtMinutes(m) + "）");
+            Farm.phaseText = "补记到账 +" + (int) Math.round(gained) + " 分钟";
+            Farm.save(this);
+        }
+        knownMinutes = m;
+    }
+
     private void finishAd(List<AccessibilityNodeInfo> nodes, long now) {
         double m = readMinutes(nodes);
+        knownMinutes = m;
+        if (containsText(nodes, "加载失败")) {
+            Farm.phaseText = "广告加载失败，稍后重试";
+            if (now - lastDoneLog > 60000) {
+                lastDoneLog = now;
+                Farm.log("广告加载失败，本轮不点、不计失败");
+            }
+            phase = 2;
+            phaseStart = now;
+            return;
+        }
         double gained = m - startMinutes;
         if (gained >= 1) {
             Farm.successCount++;

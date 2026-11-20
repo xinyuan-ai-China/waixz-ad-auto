@@ -54,7 +54,7 @@ if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed" }
 
 Write-Host "==> aapt2 link"
 $unsigned = Join-Path $out "app-unsigned.apk"
-& $aapt2 link -I $pf --manifest (Join-Path $here "AndroidManifest.xml") --java $gen --min-sdk-version 21 --target-sdk-version 33 --version-code 1 --version-name "1.0" -o $unsigned $resZip
+& $aapt2 link -I $pf --manifest (Join-Path $here "AndroidManifest.xml") --java $gen --min-sdk-version 21 --target-sdk-version 33 --version-code 10001 --version-name "1.0.1" -o $unsigned $resZip
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
 
 Write-Host "==> javac"
