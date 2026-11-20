@@ -4,7 +4,7 @@
   1. 首页点「看广告 领时长」(resource-id 以 UIADSubmit 结尾)
   2. 等穿山甲激励广告 Activity 出现
   3. 静置 N 秒（默认 25s，模拟真实观看）
-  4. 点右上角「跳过」，若弹出「温馨提示」则点「坚持退出」
+  4. 点右上角「跳过」，若弹出确认框则点「残忍离开 / 坚持退出 / 关闭广告」（奖励照发）
   5. 回首页校验：阶段进度 +1、可暂停时长增加
 
 用法:
@@ -213,6 +213,19 @@ def watch_one_ad(adb: Adb, log: Log, hold: int, ad_timeout: int) -> str:
         sig = focus + "|" + blob[:120]
         if sig != last_sig:
             last_sig, last_change = sig, time.time()
+
+        # 0) 快手广告的退出弹窗：「再看 X 秒，即可获得奖励 / 留下看看 / 残忍离开」
+        #    文案被拆到多个 TextView，拼起来再认；点「残忍离开」奖励照发。
+        flat = blob.replace(" ", "").replace("|", "")
+        if any(k in flat for k in ("残忍离开", "留下看看", "关闭广告", "坚持退出", "放弃领取")):
+            for k in ("残忍离开", "坚持退出", "关闭广告", "放弃奖励"):
+                n = find_by_text(nodes, k)
+                if n:
+                    log(f"  点「{k}」退出广告，奖励照发")
+                    adb.tap(*n.center)
+                    time.sleep(2.5)
+                    break
+            continue
 
         # 1) 「再看 X 秒可得奖励」→ 还差时长，继续看完再退
         m = _REMAIN_RE.search(blob)
