@@ -40,7 +40,7 @@ public class AdsService extends AccessibilityService {
             "残忍离开", "坚持退出", "关闭广告", "放弃奖励", "直接关闭", "退出广告"
     };
     private static final String[] LANDING = {"不感兴趣", "立即打开", "立即下载", "查看详情"};
-    private static final String[] REWARD = {"领取奖励", "立即领取", "开心收下"};
+    private static final String[] REWARD = {"领取奖励", "开心收下", "领取时长"};
 
     private final Handler handler = new Handler(Looper.getMainLooper());
 
@@ -56,6 +56,8 @@ public class AdsService extends AccessibilityService {
     private int extraWaits;
     private int landingTries;
     private int skipTaps;
+    private int backTaps;
+    private long nonHomeSince;
     private long lastRewardTap;
     private long lastDoneLog;
     private boolean adSeen;
@@ -173,9 +175,18 @@ public class AdsService extends AccessibilityService {
                     // BACK 把 App 切到了后台：不要继续 BACK，重新拉起外星仔
                     relaunchTarget(now, "回到桌面");
                 } else if (!"com.waixz.farm".equals(pkg) && now - lastBack > 3000) {
-                    back();
+                    backTaps++;
                     lastBack = now;
-                    Farm.log("误触外部应用 " + pkg + "，返回");
+                    if (backTaps <= 2) {
+                        back();
+                        Farm.log("误触外部应用 " + pkg + "，返回");
+                    } else {
+                        // 外部应用退不掉（比如抖音登录页），直接回桌面重新拉起
+                        performGlobalAction(GLOBAL_ACTION_HOME);
+                        phase = 2;
+                        phaseStart = now;
+                        Farm.log("外部应用 " + pkg + " 退不掉，回桌面重来");
+                    }
                 }
             } else {
                 maybeLaunch(now);
@@ -188,8 +199,15 @@ public class AdsService extends AccessibilityService {
 
         // ---- 不在首页（开屏广告 / 视频广告 / 落地页）----
         if (!onHome) {
-            adSeen = true;
             if (phase == 0) {
+                // 刚拉起 App 时先显示开屏/加载页，不能当成广告接管
+                if (nonHomeSince == 0) {
+                    nonHomeSince = now;
+                }
+                if (now - nonHomeSince < 8000) {
+                    return;
+                }
+                adSeen = true;
                 // 启动 App 后先弹广告：直接接管，不点按钮
                 phase = 1;
                 phaseStart = now;
@@ -198,13 +216,14 @@ public class AdsService extends AccessibilityService {
                 lastSkipTap = 0;
                 extraWaits = 0;
                 landingTries = 0;
-                skipTaps = 0;
+                skipTaps = 0; backTaps = 0;
                 skipAllowedAt = now + Farm.holdSeconds * 1000L;
                 Farm.log("检测到广告页，开始计时观看");
             }
             handleAd(nodes, now);
             return;
         }
+        nonHomeSince = 0;
 
         // ---- 首页 ----
         if (phase == 1) {
@@ -221,12 +240,9 @@ public class AdsService extends AccessibilityService {
 
         AccessibilityNodeInfo btn = byIdSuffix(nodes, "UIADSubmit");
         if (btn != null && now - lastClickBtn > 5000) {
-            if (containsText(nodes, "加载失败") && now - lastClickBtn < 60000) {
-                Farm.phaseText = "广告加载失败，等待重试";
-                return;
-            }
+            String bt = buttonText(nodes);
             // 今日三个阶段的广告都看完了，按钮会变成「今日广告已看完，请明日再来」
-            if (containsText(nodes, "明日再来") || containsText(nodes, "今日广告已看完")) {
+            if (bt.contains("明日再来") || bt.contains("今日广告已看完")) {
                 Farm.phaseText = "今日广告已看完";
                 if (now - lastDoneLog > 60000) {
                     lastDoneLog = now;
@@ -236,7 +252,7 @@ public class AdsService extends AccessibilityService {
                 Farm.prefs(this).edit().putBoolean("running", false).apply();
                 return;
             }
-            if (containsText(nodes, "已完成")) {
+            if (bt.contains("已完成")) {
                 Farm.phaseText = "本阶段广告已看完";
                 if (now - lastDoneLog > 60000) {
                     lastDoneLog = now;
@@ -244,7 +260,16 @@ public class AdsService extends AccessibilityService {
                 }
                 return;
             }
-            startMinutes = readMinutes(nodes);
+            if (bt.contains("加载失败") && now - lastClickBtn < 60000) {
+                Farm.phaseText = "广告加载失败，等待重试";
+                return;
+            }
+            double m0 = readMinutes(nodes);
+            if (m0 <= 0) {
+                // 首页时长还没加载出来，先别点，否则会把 0 当成起始值导致多记
+                return;
+            }
+            startMinutes = m0;
             Farm.phaseText = "点击广告按钮";
             tapNode(btn);
             lastClickBtn = now;
@@ -255,7 +280,7 @@ public class AdsService extends AccessibilityService {
             lastSkipTap = 0;
             extraWaits = 0;
             landingTries = 0;
-            skipTaps = 0;
+            skipTaps = 0; backTaps = 0;
             adSeen = false;
             skipAllowedAt = now + Farm.holdSeconds * 1000L;
             Farm.log("点击「看广告 领时长」，当前 " + fmtMinutes(startMinutes));
@@ -366,6 +391,18 @@ public class AdsService extends AccessibilityService {
 
         // 5) 看够时长后点跳过（弹窗会在下一轮被第 1 步接住）
         if (now >= skipAllowedAt && now - lastSkipTap > 4500) {
+            // 快手直播 / 落地页这类广告根本没有跳过按钮：盲点几次没反应就改用返回键
+            if (skipTaps >= 3) {
+                if (backTaps >= 8) {
+                    abort("多次跳过/返回仍退不出广告");
+                } else if (now - lastBack > 1800) {
+                    back();
+                    backTaps++;
+                    lastBack = now;
+                    Farm.log("跳过无效，按返回第 " + backTaps + " 次");
+                }
+                return;
+            }
             if (tapText(nodes, "跳过")) {
                 skipTaps++;
                 lastSkipTap = now;
@@ -379,9 +416,6 @@ public class AdsService extends AccessibilityService {
                 skipTaps++;
                 lastSkipTap = now;
                 Farm.log("找不到跳过按钮，盲点顶部");
-            }
-            if (skipTaps > 14) {
-                abort("点了 14 次跳过仍无反应");
             }
             return;
         }
@@ -434,6 +468,10 @@ public class AdsService extends AccessibilityService {
         }
         if (knownMinutes >= 0 && m > knownMinutes + 0.9) {
             double gained = m - knownMinutes;
+            if (gained > 60) {
+                knownMinutes = m;
+                return;
+            }
             Farm.successCount++;
             Farm.gainedMinutes += gained;
             Farm.log("上一轮广告奖励到账 +" + (int) Math.round(gained) + " 分钟（当前 "
@@ -446,30 +484,44 @@ public class AdsService extends AccessibilityService {
 
     private void finishAd(List<AccessibilityNodeInfo> nodes, long now) {
         double m = readMinutes(nodes);
-        knownMinutes = m;
-        if (containsText(nodes, "加载失败")) {
-            Farm.phaseText = "广告加载失败，稍后重试";
-            if (now - lastDoneLog > 60000) {
-                lastDoneLog = now;
-                Farm.log("广告加载失败，本轮不点、不计失败");
-            }
+        if (m <= 0) {
             phase = 2;
             phaseStart = now;
             return;
         }
+        boolean credited = false;
         double gained = m - startMinutes;
+        if (gained > 60) {
+            // 单个广告最多 30 分钟；超过说明起始值是 0 或读错了，别把累计刷爆
+            gained = 0;
+            Farm.log("时长增量异常（" + (int) Math.round(m - startMinutes) + " 分钟），本轮不计");
+        }
+        // 先结算奖励：哪怕首页同时显示「广告加载失败，点击重试」，
+        // 时长已经涨了就必须记账，否则看起来像「一个奖励都没领到」。
         if (gained >= 1) {
             Farm.successCount++;
             Farm.gainedMinutes += gained;
+            credited = true;
             Farm.log("到账 +" + (int) Math.round(gained) + " 分钟，累计 +"
                     + (int) Farm.gainedMinutes + " 分钟（当前 " + fmtMinutes(m) + "）");
             Farm.phaseText = "已到账 +" + (int) Math.round(gained) + " 分钟";
-        } else {
+            Farm.save(this);
+        }
+        knownMinutes = m;
+
+        if (buttonText(nodes).contains("加载失败")) {
+            if (!credited) {
+                Farm.phaseText = "广告加载失败，稍后重试";
+                if (now - lastDoneLog > 60000) {
+                    lastDoneLog = now;
+                    Farm.log("广告加载失败，本轮不点、不计失败");
+                }
+            }
+        } else if (!credited) {
             Farm.failCount++;
             Farm.log("回到首页但时长没变（当前 " + fmtMinutes(m) + "），记为无效观看");
             Farm.phaseText = "本次未到账";
         }
-        Farm.save(this);
         phase = 2;
         phaseStart = now;
     }
@@ -513,12 +565,13 @@ public class AdsService extends AccessibilityService {
         maybeLaunch(now);
         phase = 0;
         adSeen = false;
+        nonHomeSince = 0;
         lastChange = now;
         lastSig = "";
         lastSkipTap = 0;
         extraWaits = 0;
         landingTries = 0;
-        skipTaps = 0;
+        skipTaps = 0; backTaps = 0;
         Farm.phaseText = "等待首页";
         Farm.log(why + "，重新拉起外星仔");
     }
@@ -591,6 +644,11 @@ public class AdsService extends AccessibilityService {
             }
         }
         return false;
+    }
+
+    private String buttonText(List<AccessibilityNodeInfo> nodes) {
+        AccessibilityNodeInfo n = byIdSuffix(nodes, "UIADSubmitText");
+        return n == null ? "" : str(n.getText());
     }
 
     private boolean tapExactText(List<AccessibilityNodeInfo> nodes, String text) {
