@@ -4,6 +4,8 @@ setlocal
 set "ADB=E:\MuMu\nx_main\adb.exe"
 set "DEV=127.0.0.1:7555"
 
+"%ADB%" connect %DEV% >nul 2>&1
+
 echo ==================================================
 echo    运行状态 / 日志
 echo ==================================================
@@ -20,6 +22,9 @@ if exist "%~dp0logs\watchdog.log" (
 ) else (
     echo （还没有守护进程日志）
 )
+echo.
+echo ---- 守护进程是否在跑 ----
+powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe' OR Name='python.exe'\" | Where-Object { $_.CommandLine -like '*watchdog.py*' } | Select-Object -First 1 ProcessId"
 echo.
 pause
 exit /b 0
