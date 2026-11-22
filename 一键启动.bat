@@ -68,12 +68,18 @@ echo       旧版本签名不一致，先卸载再安装（时长在服务器上，不会丢）
 "%ADB%" -s %DEV% install -g "%APK%" >nul 2>&1
 :INSTALLED
 
-echo [3/5] 开启无障碍服务...
+echo [3/5] 开启无障碍服务（先清空再写入，系统才会真正绑定）...
+"%ADB%" -s %DEV% shell settings put secure accessibility_enabled 0
+"%ADB%" -s %DEV% shell settings put secure enabled_accessibility_services ''
+timeout /t 1 /nobreak >nul
 "%ADB%" -s %DEV% shell settings put secure enabled_accessibility_services com.waixz.farm/com.waixz.farm.AdsService
 "%ADB%" -s %DEV% shell settings put secure accessibility_enabled 1
 
 echo [4/5] 启动自动看广告...
 "%ADB%" -s %DEV% shell am force-stop com.waixz.farm >nul 2>&1
+timeout /t 1 /nobreak >nul
+"%ADB%" -s %DEV% shell settings put secure accessibility_enabled 0 >nul 2>&1
+"%ADB%" -s %DEV% shell settings put secure enabled_accessibility_services '' >nul 2>&1
 timeout /t 1 /nobreak >nul
 "%ADB%" -s %DEV% shell settings put secure enabled_accessibility_services com.waixz.farm/com.waixz.farm.AdsService >nul 2>&1
 "%ADB%" -s %DEV% shell settings put secure accessibility_enabled 1 >nul 2>&1
@@ -92,10 +98,12 @@ start "" "%PYW%" "%~dp0watchdog.py"
 
 echo       登记开机启动...
 set "STARTUP=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup"
+if exist "%STARTUP%\waixz-watchdog.lnk.off" del /q "%STARTUP%\waixz-watchdog.lnk.off" >nul 2>&1
 powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('%STARTUP%\waixz-watchdog.lnk'); $s.TargetPath='%PYW%'; $s.Arguments='\"%~dp0watchdog.py\"'; $s.WorkingDirectory='%~dp0'; $s.Save()" >nul 2>&1
 
 echo       登记看门狗计划任务（守护进程挂了 5 分钟内自动拉起）...
 powershell -NoProfile -Command "$a=New-ScheduledTaskAction -Execute '%PYW%' -Argument '\"%~dp0watchdog.py\"' -WorkingDirectory '%~dp0'; $t=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 5); Register-ScheduledTask -TaskName 'waixz-watchdog' -Action $a -Trigger $t -Force -ErrorAction SilentlyContinue | Out-Null" >nul 2>&1
+schtasks /change /tn "waixz-watchdog" /enable >nul 2>&1
 :DONE
 
 echo.

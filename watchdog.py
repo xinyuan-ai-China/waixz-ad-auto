@@ -206,6 +206,14 @@ def a11y_bound() -> bool:
 
 
 def enable_a11y() -> None:
+    """真正把无障碍连上。
+
+    只把同样的值再写一遍不会触发系统重新绑定；必须先清空/关掉，
+    让设置真的发生变化，再写回去，系统才会重新 bind。
+    """
+    ash("settings put secure accessibility_enabled 0")
+    ash("settings put secure enabled_accessibility_services ''")
+    time.sleep(1)
     ash("settings put secure enabled_accessibility_services %s" % A11Y)
     ash("settings put secure accessibility_enabled 1")
 
