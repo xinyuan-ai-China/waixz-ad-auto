@@ -376,6 +376,9 @@ public class AdsService extends AccessibilityService {
                 }
                 adSeen = true;
                 noFill = 0;
+                // 开屏广告没有点按钮，没有「点击前时长」这个基准；
+                // 用上一次在首页读到的时长当基准，否则算出来会是「+700 分钟」这种假数。
+                startMinutes = knownMinutes > 0 ? knownMinutes : 0;
                 // 启动 App 后先弹广告：直接接管，不点按钮
                 phase = 1;
                 phaseStart = now;
@@ -681,7 +684,14 @@ public class AdsService extends AccessibilityService {
         }
         boolean credited = false;
         double gained = m - startMinutes;
-        if (gained > 60) {
+        if (startMinutes <= 0) {
+            // 没有基准（比如刚启动就弹了开屏广告），只能对账，不能瞎算增量
+            gained = 0;
+            if (now - lastDoneLog > 60000) {
+                lastDoneLog = now;
+                Farm.log("本次没有起始时长，按对账处理（奖励以时长变化为准）");
+            }
+        } else if (gained > 60) {
             // 单个广告最多 30 分钟；超过说明起始值是 0 或读错了，别把累计刷爆
             gained = 0;
             Farm.log("时长增量异常（" + (int) Math.round(m - startMinutes) + " 分钟），本轮不计");
@@ -709,7 +719,7 @@ public class AdsService extends AccessibilityService {
                     Farm.log("广告加载失败，本轮不点、不计失败");
                 }
             }
-        } else if (!credited) {
+        } else if (!credited && startMinutes > 0) {
             Farm.failCount++;
             Farm.log("回到首页但时长没变（当前 " + fmtMinutes(m) + "），记为无效观看");
             Farm.phaseText = "本次未到账";
