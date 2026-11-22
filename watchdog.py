@@ -211,6 +211,15 @@ class Watchdog:
         self.last_reboot = 0.0
         self.last_emulator_try = 0.0
         self.last_health_log = 0.0
+        self.last_recover = 0.0
+
+    def _recover_guard(self) -> bool:
+        """修复之间至少隔 90 秒，避免 App 还在重连时又被强杀。"""
+        now = time.time()
+        if now - self.last_recover < 90:
+            return False
+        self.last_recover = now
+        return True
 
     # ---------------- 检查项 ----------------
     def run(self) -> None:
@@ -223,7 +232,8 @@ class Watchdog:
 
         if st is None:
             self.fail_streak += 1
-            recover("读不到脚本状态文件")
+            if self._recover_guard():
+                recover("读不到脚本状态文件")
             self._after_recover()
             return
 
@@ -250,25 +260,30 @@ class Watchdog:
 
         if stale:
             self.fail_streak += 1
-            recover("脚本 %d 秒没有心跳" % int(now - ts))
+            if self._recover_guard():
+                recover("脚本 %d 秒没有心跳" % int(now - ts))
             self._after_recover()
             return
 
         if not a11y_enabled() or not a11y_bound():
             self.fail_streak += 1
-            recover("无障碍服务没连上")
+            if self._recover_guard():
+                recover("无障碍服务没连上")
             self._after_recover()
             return
 
         if not app_alive():
             self.fail_streak += 1
-            recover("脚本进程不在了")
+            if self._recover_guard():
+                recover("脚本进程不在了")
             self._after_recover()
             return
 
         if stalled:
             self.fail_streak += 1
-            recover("%d 分钟没有任何进展（%s）" % (int((now - last_progress) / 60), phase))
+            if self._recover_guard():
+                recover("%d 分钟没有任何进展（%s）"
+                        % (int((now - last_progress) / 60), phase))
             self._after_recover()
             return
 
@@ -357,7 +372,7 @@ def main() -> None:
         os.remove(STOP_FILE)
     if not single_instance():
         log("已经有一个守护进程在跑了，本次退出")
-        return
+        os._exit(4)
     threading.Thread(target=heartbeat_guard, daemon=True).start()
     Watchdog().loop()
 

@@ -84,7 +84,10 @@ if defined PYW (
     >>"%~dp0logs\run-watchdog.cmd" echo cd /d "%~dp0"
     >>"%~dp0logs\run-watchdog.cmd" echo :loop
     >>"%~dp0logs\run-watchdog.cmd" echo "%PYW%" "%~dp0watchdog.py"
-    >>"%~dp0logs\run-watchdog.cmd" echo if errorlevel 1 goto loop
+    >>"%~dp0logs\run-watchdog.cmd" echo if errorlevel 4 exit /b 0
+    >>"%~dp0logs\run-watchdog.cmd" echo if exist "%~dp0logs\watchdog.stop" exit /b 0
+    >>"%~dp0logs\run-watchdog.cmd" echo timeout /t 10 /nobreak ^>nul
+    >>"%~dp0logs\run-watchdog.cmd" echo goto loop
     start "" wscript.exe "%~dp0启动守护.vbs"
 ) else (
     echo       [i] 没找到 pythonw.exe，守护进程未启动（脚本本身仍会自动跑）
@@ -93,6 +96,7 @@ if defined PYW (
 set "STARTUP=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup"
 if exist "%~dp0启动守护.vbs" (
     powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('%STARTUP%\waixz-watchdog.lnk'); $s.TargetPath='%~dp0启动守护.vbs'; $s.WorkingDirectory='%~dp0'; $s.Save()" >nul 2>&1
+    powershell -NoProfile -Command "$a=New-ScheduledTaskAction -Execute 'wscript.exe' -Argument '\"%~dp0启动守护.vbs\"'; $t=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 5); Register-ScheduledTask -TaskName 'waixz-watchdog' -Action $a -Trigger $t -Force -ErrorAction SilentlyContinue | Out-Null" >nul 2>&1
 )
 
 echo.
@@ -100,7 +104,7 @@ echo 已启动。
 echo  - 自动点「看广告 领时长」→ 看够时长 → 跳过 → 校验到账
 echo  - 卡住 / 无障碍断连 / 模拟器重启都会自动恢复，不需要人盯着
 echo  - 今日看完后自动挂起，明天 00:02 自动继续
-echo  - 电脑重启后守护进程也会自动起来（已加入启动项）
+echo  - 电脑重启后守护进程也会自动起来（启动项 + 计划任务）
 echo.
 echo 进度查看：模拟器里打开「外星仔自动看广告」App，或双击 查看日志.bat
 echo 停止全部：双击 停止.bat
