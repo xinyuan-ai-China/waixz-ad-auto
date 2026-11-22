@@ -40,6 +40,8 @@ DEFAULT_CFG = {
     "serial": "127.0.0.1:7555",
     "adb_path": r"E:\MuMu\nx_main\adb.exe",
     "emulator_path": r"E:\MuMu\nx_main\MuMuNxMain.exe",
+    "mumu_manager": r"E:\MuMu\nx_main\MuMuManager.exe",
+    "vm_index": "0",
 }
 
 CHECK_SECONDS = 20          # 多久检查一次
@@ -65,6 +67,8 @@ CFG = load_cfg()
 ADB = CFG.get("adb_path") or "adb"
 SERIAL = CFG.get("serial") or "127.0.0.1:7555"
 EMULATOR = CFG.get("emulator_path") or ""
+MUMU_MANAGER = CFG.get("mumu_manager") or ""
+VM_INDEX = str(CFG.get("vm_index") or "0")
 
 
 def log(msg: str) -> None:
@@ -135,25 +139,49 @@ def device_ready() -> bool:
     return ash("getprop sys.boot_completed").strip() == "1"
 
 
-def start_emulator() -> None:
-    if not EMULATOR or not os.path.isfile(EMULATOR):
+def mumu_vm_started() -> bool:
+    """模拟器实例是否已经启动（用户可能只是关掉了实例，主窗口还开着）。"""
+    if not MUMU_MANAGER or not os.path.isfile(MUMU_MANAGER):
+        return False
+    out = _run([MUMU_MANAGER, "info", "-v", VM_INDEX], 25)
+    return '"is_android_started": true' in out
+
+
+def start_emulator() -> bool:
+    """启动模拟器实例。
+
+    以前这里是反复执行 MuMuNxMain.exe：模拟器实例已经关掉时，这样只会把
+    主窗口一次次弹到前台，看着就像「一直在弹模拟器」。现在优先用
+    MuMuManager 启动实例，实例已经在跑就什么都不做。
+    """
+    if mumu_vm_started():
+        return True
+    if MUMU_MANAGER and os.path.isfile(MUMU_MANAGER):
+        log("模拟器实例没启动，用 MuMuManager 拉起（不会反复弹窗）…")
+        _run([MUMU_MANAGER, "control", "-v", VM_INDEX, "launch"], 60)
+    elif EMULATOR and os.path.isfile(EMULATOR):
+        log("找不到 MuMuManager，改为启动 MuMu 主程序 …")
+        try:
+            subprocess.Popen([EMULATOR], cwd=os.path.dirname(EMULATOR),
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception as e:
+            log("！启动 MuMu 失败：%s" % e)
+    else:
         log("！找不到 MuMu 启动器：%s" % EMULATOR)
-        return
-    log("模拟器不在线，正在启动 MuMu …")
-    try:
-        subprocess.Popen([EMULATOR], cwd=os.path.dirname(EMULATOR),
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except Exception as e:
-        log("！启动 MuMu 失败：%s" % e)
+        return False
+    return wait_boot()
 
 
 def wait_boot() -> bool:
+    global HB
     t0 = time.time()
     while time.time() - t0 < BOOT_WAIT_SECONDS:
+        HB = time.time()          # 等开机期间也要给心跳续命，别被自己判成卡死
         if device_ready():
             log("模拟器已开机（等了 %d 秒）" % int(time.time() - t0))
             return True
         time.sleep(5)
+    log("等模拟器开机超时（%d 秒）" % BOOT_WAIT_SECONDS)
     return False
 
 
@@ -333,10 +361,9 @@ class Watchdog:
                     if was_ready:
                         log("模拟器掉线了")
                     was_ready = False
-                    if time.time() - self.last_emulator_try > 120:
+                    if time.time() - self.last_emulator_try > 300:
                         self.last_emulator_try = time.time()
                         start_emulator()
-                        wait_boot()
                     time.sleep(10)
                     continue
                 if not was_ready:
@@ -353,8 +380,8 @@ def heartbeat_guard() -> None:
     """主循环卡死（adb 抽风）时自我退出，由外层 cmd 循环重新拉起。"""
     while True:
         time.sleep(30)
-        if time.time() - HB > 240:
-            log("守护进程卡住超过 4 分钟，自我重启")
+        if time.time() - HB > 480:
+            log("守护进程卡住超过 8 分钟，自我重启")
             os._exit(3)
 
 

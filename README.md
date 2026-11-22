@@ -31,7 +31,6 @@
 | `停止.bat` | 停掉守护进程和脚本（不会自动复活） |
 | `查看日志.bat` | 看脚本状态、脚本日志、守护进程日志 |
 | `watchdog.py` | 电脑端守护进程：检测 + 自动修复 |
-| `启动守护.vbs` | 无窗口启动守护进程（开机启动项指向它） |
 | `apk/waixz-farm.apk` | 已签名的安装包（约 33 KB） |
 | `apk/` | App 源码 + 无 Gradle 构建脚本 `build.ps1` |
 | `apk/debug.keystore` | 签名证书，`build.ps1` 会复用它，重装时不必卸载 |
@@ -174,7 +173,6 @@ python waixingzai_ads.py --ads 5 --hold 60
 ├─ 停止.bat              停止守护进程和脚本
 ├─ 查看日志.bat          看脚本状态 / 脚本日志 / 守护进程日志
 ├─ watchdog.py           电脑端守护进程（检测 + 自动修复，无窗口）
-├─ 启动守护.vbs          无窗口启动守护进程，开机启动项指向它
 ├─ apk/
 │  ├─ waixz-farm.apk     已签名安装包（无障碍服务版，跑在模拟器里）
 │  ├─ src/               AdsService.java（状态机）、MainActivity.java、Farm.java、BootReceiver.java

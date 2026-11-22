@@ -34,8 +34,12 @@ if errorlevel 1 goto START_EMU
 goto READY
 
 :START_EMU
-echo [1/5] 模拟器没开，正在启动 MuMu...
-start "" "%MUMU%"
+echo [1/5] 模拟器没开，正在启动...
+if exist "E:\MuMu\nx_main\MuMuManager.exe" (
+    "E:\MuMu\nx_main\MuMuManager.exe" control -v 0 launch >nul 2>&1
+) else (
+    start "" "%MUMU%"
+)
 echo       等待开机完成，最多 4 分钟...
 set /a N=0
 :WAIT_BOOT
@@ -79,25 +83,20 @@ echo [5/5] 启动无人值守守护进程...
 if not exist "%~dp0logs" mkdir "%~dp0logs"
 if exist "%~dp0logs\watchdog.stop" del /q "%~dp0logs\watchdog.stop" >nul 2>&1
 powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe' OR Name='python.exe'\" | Where-Object { $_.CommandLine -like '*watchdog.py*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }" >nul 2>&1
-if defined PYW (
-    > "%~dp0logs\run-watchdog.cmd" echo @echo off
-    >>"%~dp0logs\run-watchdog.cmd" echo cd /d "%~dp0"
-    >>"%~dp0logs\run-watchdog.cmd" echo :loop
-    >>"%~dp0logs\run-watchdog.cmd" echo "%PYW%" "%~dp0watchdog.py"
-    >>"%~dp0logs\run-watchdog.cmd" echo if errorlevel 4 exit /b 0
-    >>"%~dp0logs\run-watchdog.cmd" echo if exist "%~dp0logs\watchdog.stop" exit /b 0
-    >>"%~dp0logs\run-watchdog.cmd" echo timeout /t 10 /nobreak ^>nul
-    >>"%~dp0logs\run-watchdog.cmd" echo goto loop
-    start "" wscript.exe "%~dp0启动守护.vbs"
-) else (
+if not defined PYW (
     echo       [i] 没找到 pythonw.exe，守护进程未启动（脚本本身仍会自动跑）
+    goto DONE
 )
 
+start "" "%PYW%" "%~dp0watchdog.py"
+
+echo       登记开机启动...
 set "STARTUP=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup"
-if exist "%~dp0启动守护.vbs" (
-    powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('%STARTUP%\waixz-watchdog.lnk'); $s.TargetPath='%~dp0启动守护.vbs'; $s.WorkingDirectory='%~dp0'; $s.Save()" >nul 2>&1
-    powershell -NoProfile -Command "$a=New-ScheduledTaskAction -Execute 'wscript.exe' -Argument '\"%~dp0启动守护.vbs\"'; $t=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 5); Register-ScheduledTask -TaskName 'waixz-watchdog' -Action $a -Trigger $t -Force -ErrorAction SilentlyContinue | Out-Null" >nul 2>&1
-)
+powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('%STARTUP%\waixz-watchdog.lnk'); $s.TargetPath='%PYW%'; $s.Arguments='\"%~dp0watchdog.py\"'; $s.WorkingDirectory='%~dp0'; $s.Save()" >nul 2>&1
+
+echo       登记看门狗计划任务（守护进程挂了 5 分钟内自动拉起）...
+powershell -NoProfile -Command "$a=New-ScheduledTaskAction -Execute '%PYW%' -Argument '\"%~dp0watchdog.py\"' -WorkingDirectory '%~dp0'; $t=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 5); Register-ScheduledTask -TaskName 'waixz-watchdog' -Action $a -Trigger $t -Force -ErrorAction SilentlyContinue | Out-Null" >nul 2>&1
+:DONE
 
 echo.
 echo 已启动。
