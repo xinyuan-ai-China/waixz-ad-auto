@@ -3,6 +3,8 @@ package com.waixz.farm;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.io.File;
+import java.io.FileWriter;
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
 import java.util.Date;
@@ -19,6 +21,12 @@ public final class Farm {
     public static volatile int failCount = 0;
     public static volatile double gainedMinutes = 0;
 
+    /** 最近一次「有进展」的时刻（点击广告 / 广告页变化 / 奖励到账），守护进程据此判断卡死 */
+    public static volatile long lastProgress = 0;
+
+    /** 调试信息：当前状态机看到的界面，写进 status.json 方便排查 */
+    public static volatile String debug = "";
+
     /** 广告最短观看秒数，与桌面脚本的 --hold 一致 */
     public static volatile int holdSeconds = 50;
 
@@ -26,7 +34,20 @@ public final class Farm {
     private static final int LOG_MAX = 60;
     private static final SimpleDateFormat TS = new SimpleDateFormat("HH:mm:ss", Locale.CHINA);
 
+    private static Context app;
+    private static long lastStatusWrite = 0;
+
     private Farm() {
+    }
+
+    public static void init(Context c) {
+        if (c != null) {
+            app = c.getApplicationContext();
+        }
+    }
+
+    public static void markProgress() {
+        lastProgress = System.currentTimeMillis();
     }
 
     public static synchronized void log(String msg) {
@@ -36,6 +57,7 @@ public final class Farm {
             LOGS.removeFirst();
         }
         android.util.Log.i("waixz", msg);
+        appendFile(line);
     }
 
     public static synchronized String[] logs() {
@@ -51,5 +73,85 @@ public final class Farm {
                 .putInt("success", successCount)
                 .putString("phase", phaseText)
                 .apply();
+    }
+
+    /**
+     * 把状态写到外部私有目录，电脑端守护进程/日志脚本可直接读取：
+     *   /sdcard/Android/data/com.waixz.farm/files/status.json
+     *   /sdcard/Android/data/com.waixz.farm/files/waixz.log
+     * 不需要任何存储权限。
+     */
+    public static void writeStatus() {
+        long now = System.currentTimeMillis();
+        if (now - lastStatusWrite < 3000) {
+            return;
+        }
+        lastStatusWrite = now;
+        File dir = filesDir();
+        if (dir == null) {
+            return;
+        }
+        String json = "{\"ts\":" + now
+                + ",\"running\":" + running
+                + ",\"phase\":\"" + esc(phaseText) + "\""
+                + ",\"success\":" + successCount
+                + ",\"fail\":" + failCount
+                + ",\"gained\":" + (int) Math.round(gainedMinutes)
+                + ",\"lastProgress\":" + lastProgress
+                + ",\"debug\":\"" + esc(debug) + "\""
+                + ",\"version\":\"" + BuildInfo.VERSION + "\"}\n";
+        write(new File(dir, "status.json"), json, false);
+    }
+
+    private static void appendFile(String line) {
+        File dir = filesDir();
+        if (dir == null) {
+            return;
+        }
+        File f = new File(dir, "waixz.log");
+        try {
+            if (f.length() > 200 * 1024) {
+                File old = new File(dir, "waixz.log.1");
+                if (old.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    old.delete();
+                }
+                //noinspection ResultOfMethodCallIgnored
+                f.renameTo(old);
+            }
+        } catch (Throwable ignored) {
+        }
+        write(f, line + "\n", true);
+    }
+
+    private static void write(File f, String text, boolean append) {
+        FileWriter w = null;
+        try {
+            w = new FileWriter(f, append);
+            w.write(text);
+        } catch (Throwable ignored) {
+        } finally {
+            if (w != null) {
+                try {
+                    w.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private static File filesDir() {
+        try {
+            return app == null ? null : app.getExternalFilesDir(null);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static String esc(String s) {
+        if (s == null) {
+            return "";
+        }
+        return s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 }

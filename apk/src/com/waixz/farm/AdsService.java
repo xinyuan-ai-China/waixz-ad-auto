@@ -2,6 +2,11 @@ package com.waixz.farm;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Path;
 import android.graphics.Rect;
@@ -13,6 +18,8 @@ import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+
+import java.util.Calendar;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -42,6 +49,16 @@ public class AdsService extends AccessibilityService {
     private static final String[] LANDING = {"不感兴趣", "立即打开", "立即下载", "查看详情"};
     private static final String[] REWARD = {"领取奖励", "开心收下", "领取时长"};
 
+    private static final String CHANNEL = "waixz_farm";
+    private static final int NOTIF_ID = 7301;
+
+    /**
+     * 唯一实例。MainActivity 通过它把「开始/停止」立刻告诉正在运行的服务，
+     * 不再用 startService（那会让系统把服务当成「已启动服务」，App 一进后台
+     * 就被 ActivityManager 以 app idle 为由停掉，无障碍连接也跟着断）。
+     */
+    private static volatile AdsService instance;
+
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private int phase = 0;
@@ -60,6 +77,10 @@ public class AdsService extends AccessibilityService {
     private long nonHomeSince;
     private long lastRewardTap;
     private long lastDoneLog;
+    private long lastNote;
+    private long resumeAt;
+    private long nextClickAt;
+    private int noFill;
     private boolean adSeen;
     private double startMinutes;
     private double knownMinutes = -1;
@@ -75,6 +96,11 @@ public class AdsService extends AccessibilityService {
             } catch (Throwable t) {
                 Farm.log("异常：" + t);
             }
+            try {
+                Farm.writeStatus();
+                updateNote(false);
+            } catch (Throwable ignored) {
+            }
             if (Farm.running) {
                 handler.postDelayed(this, 900);
             } else {
@@ -86,30 +112,73 @@ public class AdsService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
+        instance = this;
+        Farm.init(this);
         Farm.log("无障碍服务已连接");
+        // 前台服务：进程不会被系统冻结/回收，App 退到后台也不会被「app idle」停掉。
+        startForegroundNote();
         Farm.running = Farm.prefs(this).getBoolean("running", false);
         if (Farm.running) {
+            if (Farm.lastProgress == 0) {
+                Farm.markProgress();
+            }
+            Farm.log("按上次状态自动继续");
             startTicking();
         } else {
             Farm.phaseText = "待启动";
         }
+        updateNote(true);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String cmd = intent == null ? null : intent.getStringExtra("cmd");
         if ("start".equals(cmd)) {
-            Farm.running = true;
-            Farm.prefs(this).edit().putBoolean("running", true).apply();
-            Farm.log("开始自动看广告");
-            startTicking();
+            setRunning(this, true);
         } else if ("stop".equals(cmd)) {
-            Farm.running = false;
-            Farm.prefs(this).edit().putBoolean("running", false).apply();
-            Farm.log("已停止");
-            Farm.phaseText = "已停止";
+            setRunning(this, false);
         }
-        return START_NOT_STICKY;
+        return START_STICKY;
+    }
+
+    /** 主界面/守护进程统一入口：只改状态，不走 startService。 */
+    static void setRunning(Context c, boolean run) {
+        Farm.init(c);
+        if (run && Farm.running) {
+            // 已经在跑，重复点「开始」不要重置退避计时器
+            Farm.log("已经在运行，继续");
+            kick(c);
+            Farm.writeStatus();
+            return;
+        }
+        Farm.running = run;
+        Farm.prefs(c).edit().putBoolean("running", run).apply();
+        if (run) {
+            Farm.phaseText = "启动中";
+            Farm.markProgress();
+            Farm.log("开始自动看广告");
+        } else {
+            Farm.phaseText = "已停止";
+            Farm.log("已停止");
+        }
+        AdsService s = instance;
+        if (s != null) {
+            if (run) {
+                s.resumeAt = 0;
+                s.nextClickAt = 0;
+                s.startTicking();
+            }
+            s.updateNote(true);
+        }
+        Farm.writeStatus();
+    }
+
+    /** 主界面打开时调用：服务还在但轮询因异常停了，就重新拉起来。 */
+    static void kick(Context c) {
+        AdsService s = instance;
+        if (s != null && Farm.running) {
+            s.startTicking();
+        }
     }
 
     private void startTicking() {
@@ -130,9 +199,74 @@ public class AdsService extends AccessibilityService {
 
     @Override
     public boolean onUnbind(Intent intent) {
-        Farm.running = false;
-        Farm.log("无障碍服务已断开");
+        // 不能把 running 清掉：清掉就再也不会自己恢复，必须人工重新点开始。
+        // 系统的无障碍连接断了之后，只要设置里还勾着，系统会自己重连。
+        Farm.log("无障碍连接断开，等待系统重连（会自动继续）");
+        instance = null;
+        Farm.writeStatus();
         return super.onUnbind(intent);
+    }
+
+    @Override
+    public void onDestroy() {
+        instance = null;
+        Farm.log("服务进程被回收，等待系统重连（会自动继续）");
+        Farm.writeStatus();
+        super.onDestroy();
+    }
+
+    // ------------------------------------------------------------ 前台通知
+    private void startForegroundNote() {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) {
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel ch = new NotificationChannel(CHANNEL, "自动看广告",
+                        NotificationManager.IMPORTANCE_LOW);
+                ch.setShowBadge(false);
+                ch.setSound(null, null);
+                nm.createNotificationChannel(ch);
+            }
+            startForeground(NOTIF_ID, buildNote());
+        } catch (Throwable t) {
+            Farm.log("前台通知失败：" + t);
+        }
+    }
+
+    private Notification buildNote() {
+        PendingIntent pi = PendingIntent.getActivity(this, 0,
+                new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        String title = Farm.running ? "自动看广告 · 运行中" : "自动看广告 · 已停止";
+        String text = Farm.phaseText + "　成功 " + Farm.successCount + " 次";
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, CHANNEL)
+                : new Notification.Builder(this);
+        return b.setSmallIcon(R.drawable.ic_launcher)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setContentIntent(pi)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setShowWhen(false)
+                .build();
+    }
+
+    private void updateNote(boolean force) {
+        long now = SystemClock.uptimeMillis();
+        if (!force && now - lastNote < 5000) {
+            return;
+        }
+        lastNote = now;
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.notify(NOTIF_ID, buildNote());
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     // ------------------------------------------------------------ 主循环
@@ -142,6 +276,25 @@ public class AdsService extends AccessibilityService {
         }
         long now = SystemClock.uptimeMillis();
 
+        // 今日广告全部看完 → 挂起，第二天 00:02 自动接着跑（不用人再点一次）
+        if (resumeAt > 0) {
+            if (System.currentTimeMillis() < resumeAt) {
+                Farm.phaseText = "今日已完成，明天自动继续";
+                return;
+            }
+            resumeAt = 0;
+            phase = 0;
+            noFill = 0;
+            nextClickAt = 0;
+            Farm.log("已跨天，自动继续看广告");
+            Farm.markProgress();
+        }
+
+        if (phase == 1 && now - phaseStart > 360000) {
+            abort("单条广告超过 6 分钟");
+            return;
+        }
+
         if (phase == 2) {
             if (now - phaseStart > 5000) {
                 phase = 0;
@@ -150,9 +303,20 @@ public class AdsService extends AccessibilityService {
             return;
         }
 
+        // 整体兜底：20 分钟没有任何进展（点了/退出/到账），就当作卡死重来一次。
+        long wall = System.currentTimeMillis();
+        if (phase == 0 && Farm.lastProgress > 0 && wall - Farm.lastProgress > 20 * 60 * 1000L) {
+            Farm.log("20 分钟没有任何进展，重新拉起外星仔");
+            Farm.markProgress();
+            performGlobalAction(GLOBAL_ACTION_HOME);
+            relaunchTarget(now, "长时间无进展");
+            return;
+        }
+
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) {
             String fg = activeWindowPkg();
+            Farm.debug = "root=null fg=" + fg + " phase=" + phase;
             if (isHomePkg(fg) || TARGET.equals(fg)) {
                 // 广告窗口读不到（部分 WebView 广告）→ 到点盲点右上角
                 if (phase == 1 && now - phaseStart > (Farm.holdSeconds + 8) * 1000L
@@ -170,6 +334,7 @@ public class AdsService extends AccessibilityService {
         String pkg = str(root.getPackageName());
 
         if (!TARGET.equals(pkg)) {
+            Farm.debug = "phase=" + phase + " pkg=" + shortPkg(pkg) + " (非外星仔)";
             if (phase == 1) {
                 if (isHomePkg(pkg)) {
                     // BACK 把 App 切到了后台：不要继续 BACK，重新拉起外星仔
@@ -196,6 +361,8 @@ public class AdsService extends AccessibilityService {
 
         List<AccessibilityNodeInfo> nodes = collect(root);
         boolean onHome = byIdSuffix(nodes, "UIADSubmit") != null;
+        Farm.debug = "phase=" + phase + " pkg=" + shortPkg(pkg) + " home=" + onHome
+                + " btn=" + buttonText(nodes);
 
         // ---- 不在首页（开屏广告 / 视频广告 / 落地页）----
         if (!onHome) {
@@ -208,6 +375,7 @@ public class AdsService extends AccessibilityService {
                     return;
                 }
                 adSeen = true;
+                noFill = 0;
                 // 启动 App 后先弹广告：直接接管，不点按钮
                 phase = 1;
                 phaseStart = now;
@@ -243,25 +411,42 @@ public class AdsService extends AccessibilityService {
             String bt = buttonText(nodes);
             // 今日三个阶段的广告都看完了，按钮会变成「今日广告已看完，请明日再来」
             if (bt.contains("明日再来") || bt.contains("今日广告已看完")) {
-                Farm.phaseText = "今日广告已看完";
-                if (now - lastDoneLog > 60000) {
-                    lastDoneLog = now;
-                    Farm.log("今日广告已全部看完，脚本自动停止（明天再启动即可）");
+                if (resumeAt == 0) {
+                    Calendar cal = Calendar.getInstance();
+                    cal.add(Calendar.DAY_OF_MONTH, 1);
+                    cal.set(Calendar.HOUR_OF_DAY, 0);
+                    cal.set(Calendar.MINUTE, 2);
+                    cal.set(Calendar.SECOND, 0);
+                    cal.set(Calendar.MILLISECOND, 0);
+                    resumeAt = cal.getTimeInMillis();
+                    Farm.log("今日广告已全部看完，进程保持运行，明天 00:02 自动继续");
+                    Farm.phaseText = "今日已完成，明天自动继续";
+                    Farm.markProgress();
                 }
-                Farm.running = false;
-                Farm.prefs(this).edit().putBoolean("running", false).apply();
                 return;
             }
             if (bt.contains("已完成")) {
                 Farm.phaseText = "本阶段广告已看完";
                 if (now - lastDoneLog > 60000) {
                     lastDoneLog = now;
-                    Farm.log("按钮已显示「已完成」，等待下一阶段或明天");
+                    Farm.log("本阶段显示「已完成」，继续看其它阶段的广告");
                 }
                 return;
             }
-            if (bt.contains("加载失败") && now - lastClickBtn < 60000) {
-                Farm.phaseText = "广告加载失败，等待重试";
+            if (bt.contains("加载失败")) {
+                // 广告源没填充：指数退避，不要一秒点一次把号点废
+                if (now < nextClickAt) {
+                    Farm.phaseText = "广告没填充，" + Math.max(1, (nextClickAt - now + 59999) / 60000)
+                            + " 分钟后再试";
+                    return;
+                }
+                noFill++;
+                long waitMs = Math.min(10 * 60 * 1000L, 60 * 1000L << Math.min(noFill - 1, 4));
+                nextClickAt = now + waitMs;
+                Farm.phaseText = "广告没填充，" + (waitMs / 60000) + " 分钟后再试";
+                Farm.log("广告加载失败（连续 " + noFill + " 次），" + (waitMs / 60000) + " 分钟后再试");
+                phase = 2;
+                phaseStart = now;
                 return;
             }
             double m0 = readMinutes(nodes);
@@ -272,7 +457,9 @@ public class AdsService extends AccessibilityService {
             startMinutes = m0;
             Farm.phaseText = "点击广告按钮";
             tapNode(btn);
+            Farm.markProgress();
             lastClickBtn = now;
+            nextClickAt = 0;
             phase = 1;
             phaseStart = now;
             lastChange = now;
@@ -406,10 +593,12 @@ public class AdsService extends AccessibilityService {
             if (tapText(nodes, "跳过")) {
                 skipTaps++;
                 lastSkipTap = now;
+                Farm.markProgress();
                 Farm.log("点「跳过」");
             } else if (tapTopClose(nodes)) {
                 skipTaps++;
                 lastSkipTap = now;
+                Farm.markProgress();
                 Farm.log("点顶部关闭按钮");
             } else if (now - skipAllowedAt > 8000) {
                 blindSkipTap();
@@ -474,6 +663,7 @@ public class AdsService extends AccessibilityService {
             }
             Farm.successCount++;
             Farm.gainedMinutes += gained;
+            Farm.markProgress();
             Farm.log("上一轮广告奖励到账 +" + (int) Math.round(gained) + " 分钟（当前 "
                     + fmtMinutes(m) + "）");
             Farm.phaseText = "补记到账 +" + (int) Math.round(gained) + " 分钟";
@@ -502,6 +692,8 @@ public class AdsService extends AccessibilityService {
             Farm.successCount++;
             Farm.gainedMinutes += gained;
             credited = true;
+            noFill = 0;
+            Farm.markProgress();
             Farm.log("到账 +" + (int) Math.round(gained) + " 分钟，累计 +"
                     + (int) Farm.gainedMinutes + " 分钟（当前 " + fmtMinutes(m) + "）");
             Farm.phaseText = "已到账 +" + (int) Math.round(gained) + " 分钟";
@@ -774,6 +966,14 @@ public class AdsService extends AccessibilityService {
 
     private static String str(CharSequence cs) {
         return cs == null ? "" : cs.toString();
+    }
+
+    private static String shortPkg(String pkg) {
+        if (pkg == null) {
+            return "";
+        }
+        int i = pkg.lastIndexOf('.');
+        return i < 0 ? pkg : pkg.substring(i + 1);
     }
 
     private static String fmtMinutes(double min) {

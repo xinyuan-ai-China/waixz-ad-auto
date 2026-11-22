@@ -38,24 +38,40 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Farm.init(this);
         buildUi();
 
         boolean autostart = getIntent() != null && getIntent().getBooleanExtra("autostart", false);
-        if (autostart && isAccessibilityEnabled()) {
-            startFarm();
+        boolean stop = getIntent() != null && getIntent().getBooleanExtra("stop", false);
+        if (stop) {
+            AdsService.setRunning(this, false);
+            finish();
+            return;
+        }
+        if (autostart) {
+            AdsService.setRunning(this, true);
             launchTarget();
             Farm.log("一键启动：已开始自动看广告");
             finish();
             return;
         }
+        AdsService.kick(this);
         ui.post(refresh);
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (intent != null && intent.getBooleanExtra("autostart", false) && isAccessibilityEnabled()) {
-            startFarm();
+        if (intent == null) {
+            return;
+        }
+        if (intent.getBooleanExtra("stop", false)) {
+            AdsService.setRunning(this, false);
+            finish();
+            return;
+        }
+        if (intent.getBooleanExtra("autostart", false)) {
+            AdsService.setRunning(this, true);
             launchTarget();
             finish();
         }
@@ -117,12 +133,12 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 if (Farm.running) {
-                    stopFarm();
+                    AdsService.setRunning(MainActivity.this, false);
                 } else if (!isAccessibilityEnabled()) {
                     Farm.log("请先开启无障碍服务");
                     openAccessibilitySettings();
                 } else {
-                    startFarm();
+                    AdsService.setRunning(MainActivity.this, true);
                     launchTarget();
                 }
                 render();
@@ -172,7 +188,8 @@ public class MainActivity extends Activity {
         boolean acc = isAccessibilityEnabled();
         String accText = acc ? "无障碍：已开启" : "无障碍：未开启（点下方按钮开启）";
         String runText = Farm.running ? "运行中" : "已停止";
-        statusView.setText(accText + "\n状态：" + runText + "    " + Farm.phaseText);
+        statusView.setText(accText + "　v" + BuildInfo.VERSION + "\n状态：" + runText
+                + "    " + Farm.phaseText);
 
         double total = Farm.gainedMinutes;
         statView.setText("成功 " + Farm.successCount + " 次    失败 " + Farm.failCount
@@ -194,6 +211,23 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------ 动作
     private boolean isAccessibilityEnabled() {
+        try {
+            android.view.accessibility.AccessibilityManager am =
+                    (android.view.accessibility.AccessibilityManager)
+                            getSystemService(ACCESSIBILITY_SERVICE);
+            if (am != null) {
+                for (android.accessibilityservice.AccessibilityServiceInfo info
+                        : am.getEnabledAccessibilityServiceList(
+                        android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK)) {
+                    android.content.pm.ResolveInfo ri = info.getResolveInfo();
+                    if (ri != null && ri.serviceInfo != null
+                            && getPackageName().equals(ri.serviceInfo.packageName)) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
         ComponentName cn = new ComponentName(this, AdsService.class);
         String enabled = Settings.Secure.getString(getContentResolver(),
                 Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
@@ -201,18 +235,6 @@ public class MainActivity extends Activity {
             return false;
         }
         return enabled.contains(cn.flattenToString());
-    }
-
-    private void startFarm() {
-        Intent i = new Intent(this, AdsService.class).putExtra("cmd", "start");
-        startService(i);
-        Farm.running = true;
-    }
-
-    private void stopFarm() {
-        Intent i = new Intent(this, AdsService.class).putExtra("cmd", "stop");
-        startService(i);
-        Farm.running = false;
     }
 
     private void launchTarget() {
