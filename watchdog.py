@@ -249,7 +249,10 @@ class Watchdog:
         last_progress = float(st.get("lastProgress") or 0) / 1000.0
 
         stale = (now - ts) > STALE_SECONDS
-        stalled = last_progress > 0 and (now - last_progress) > STALL_SECONDS
+        # 广告源没填充时「没进展」是正常的（在等填充），不算卡死，
+        # 否则每 25 分钟白白重启一次，还会把退避计时器清零。
+        no_ad = ("没填充" in phase) or ("加载失败" in phase) or ("加载失败" in str(st.get("debug", "")))
+        stalled = (not no_ad) and last_progress > 0 and (now - last_progress) > STALL_SECONDS
 
         if done_for_today:
             self._log_throttled(
