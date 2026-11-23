@@ -120,6 +120,15 @@ public class AdsService extends AccessibilityService {
         Farm.init(this);
         Farm.log("无障碍服务已连接");
         // 前台保活由 GuardService 负责，这里只管无障碍本身。
+        try {
+            Intent gi = new Intent(this, GuardService.class);
+            if (Build.VERSION.SDK_INT >= 26) {
+                startForegroundService(gi);
+            } else {
+                startService(gi);
+            }
+        } catch (Throwable ignored) {
+        }
         Farm.running = Farm.prefs(this).getBoolean("running", false);
         if (Farm.running) {
             if (Farm.lastProgress == 0) {

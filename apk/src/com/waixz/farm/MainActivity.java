@@ -39,6 +39,8 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Farm.init(this);
+        Farm.running = Farm.prefs(this).getBoolean("running", false);
+        KeepAliveJobService.schedule(this);
         buildUi();
         startGuard();
 

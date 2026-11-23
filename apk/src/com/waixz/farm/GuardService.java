@@ -63,12 +63,16 @@ public class GuardService extends Service {
     public void onCreate() {
         super.onCreate();
         Farm.init(this);
+        // 进程重启后从持久化的状态恢复，否则守护服务会误以为「没在跑」而不修复
+        Farm.running = Farm.prefs(this).getBoolean("running", false);
+        KeepAliveJobService.schedule(this);
         startFg();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Farm.init(this);
+        Farm.running = Farm.prefs(this).getBoolean("running", false);
         if (!Farm.running) {
             stopForeground(true);
             stopSelf();
