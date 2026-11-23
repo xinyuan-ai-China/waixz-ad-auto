@@ -59,6 +59,11 @@ public class AdsService extends AccessibilityService {
      */
     private static volatile AdsService instance;
 
+    /** 无障碍服务是否真的连上了 */
+    static boolean isConnected() {
+        return instance != null;
+    }
+
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private int phase = 0;
@@ -97,8 +102,7 @@ public class AdsService extends AccessibilityService {
                 Farm.log("异常：" + t);
             }
             try {
-                Farm.writeStatus();
-                updateNote(false);
+                Farm.writeStatus(true);
             } catch (Throwable ignored) {
             }
             if (Farm.running) {
@@ -115,8 +119,7 @@ public class AdsService extends AccessibilityService {
         instance = this;
         Farm.init(this);
         Farm.log("无障碍服务已连接");
-        // 前台服务：进程不会被系统冻结/回收，App 退到后台也不会被「app idle」停掉。
-        startForegroundNote();
+        // 前台保活由 GuardService 负责，这里只管无障碍本身。
         Farm.running = Farm.prefs(this).getBoolean("running", false);
         if (Farm.running) {
             if (Farm.lastProgress == 0) {
@@ -127,7 +130,6 @@ public class AdsService extends AccessibilityService {
         } else {
             Farm.phaseText = "待启动";
         }
-        updateNote(true);
     }
 
     @Override
@@ -148,7 +150,7 @@ public class AdsService extends AccessibilityService {
             // 已经在跑，重复点「开始」不要重置退避计时器
             Farm.log("已经在运行，继续");
             kick(c);
-            Farm.writeStatus();
+            Farm.writeStatus(true);
             return;
         }
         Farm.running = run;
@@ -168,9 +170,8 @@ public class AdsService extends AccessibilityService {
                 s.nextClickAt = 0;
                 s.startTicking();
             }
-            s.updateNote(true);
         }
-        Farm.writeStatus();
+        Farm.writeStatus(true);
     }
 
     /** 主界面打开时调用：服务还在但轮询因异常停了，就重新拉起来。 */
@@ -203,7 +204,7 @@ public class AdsService extends AccessibilityService {
         // 系统的无障碍连接断了之后，只要设置里还勾着，系统会自己重连。
         Farm.log("无障碍连接断开，等待系统重连（会自动继续）");
         instance = null;
-        Farm.writeStatus();
+        Farm.writeStatus(true);
         return super.onUnbind(intent);
     }
 
@@ -211,62 +212,8 @@ public class AdsService extends AccessibilityService {
     public void onDestroy() {
         instance = null;
         Farm.log("服务进程被回收，等待系统重连（会自动继续）");
-        Farm.writeStatus();
+        Farm.writeStatus(true);
         super.onDestroy();
-    }
-
-    // ------------------------------------------------------------ 前台通知
-    private void startForegroundNote() {
-        try {
-            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm == null) {
-                return;
-            }
-            if (Build.VERSION.SDK_INT >= 26) {
-                NotificationChannel ch = new NotificationChannel(CHANNEL, "自动看广告",
-                        NotificationManager.IMPORTANCE_LOW);
-                ch.setShowBadge(false);
-                ch.setSound(null, null);
-                nm.createNotificationChannel(ch);
-            }
-            startForeground(NOTIF_ID, buildNote());
-        } catch (Throwable t) {
-            Farm.log("前台通知失败：" + t);
-        }
-    }
-
-    private Notification buildNote() {
-        PendingIntent pi = PendingIntent.getActivity(this, 0,
-                new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        String title = Farm.running ? "自动看广告 · 运行中" : "自动看广告 · 已停止";
-        String text = Farm.phaseText + "　成功 " + Farm.successCount + " 次";
-        Notification.Builder b = Build.VERSION.SDK_INT >= 26
-                ? new Notification.Builder(this, CHANNEL)
-                : new Notification.Builder(this);
-        return b.setSmallIcon(R.drawable.ic_launcher)
-                .setContentTitle(title)
-                .setContentText(text)
-                .setContentIntent(pi)
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .setShowWhen(false)
-                .build();
-    }
-
-    private void updateNote(boolean force) {
-        long now = SystemClock.uptimeMillis();
-        if (!force && now - lastNote < 5000) {
-            return;
-        }
-        lastNote = now;
-        try {
-            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) {
-                nm.notify(NOTIF_ID, buildNote());
-            }
-        } catch (Throwable ignored) {
-        }
     }
 
     // ------------------------------------------------------------ 主循环

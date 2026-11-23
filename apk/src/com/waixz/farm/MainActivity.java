@@ -40,6 +40,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         Farm.init(this);
         buildUi();
+        startGuard();
 
         boolean autostart = getIntent() != null && getIntent().getBooleanExtra("autostart", false);
         boolean stop = getIntent() != null && getIntent().getBooleanExtra("stop", false);
@@ -71,6 +72,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (intent.getBooleanExtra("autostart", false)) {
+            startGuard();
             AdsService.setRunning(this, true);
             launchTarget();
             finish();
@@ -138,6 +140,7 @@ public class MainActivity extends Activity {
                     Farm.log("请先开启无障碍服务");
                     openAccessibilitySettings();
                 } else {
+                    startGuard();
                     AdsService.setRunning(MainActivity.this, true);
                     launchTarget();
                 }
@@ -235,6 +238,19 @@ public class MainActivity extends Activity {
             return false;
         }
         return enabled.contains(cn.flattenToString());
+    }
+
+    private void startGuard() {
+        try {
+            Intent i = new Intent(this, GuardService.class);
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                startForegroundService(i);
+            } else {
+                startService(i);
+            }
+        } catch (Throwable t) {
+            Farm.log("守护服务启动失败：" + t);
+        }
     }
 
     private void launchTarget() {

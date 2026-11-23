@@ -3,12 +3,14 @@ package com.waixz.farm;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Build;
 
 /**
  * 模拟器重启 / App 更新后自动接着跑。
  *
- * 无障碍服务本身会在开机后自动重连（只要设置里还勾着），
- * 这个 Receiver 只负责把「继续看广告」的意图再推一把。
+ * 除了拉起界面，还会把常驻守护服务一起启动：
+ * 开机后 Android 往往不会真的把无障碍绑上（设置里勾着也没用），
+ * 只有守护服务能把它重新绑回来。
  */
 public class BootReceiver extends BroadcastReceiver {
 
@@ -17,6 +19,15 @@ public class BootReceiver extends BroadcastReceiver {
         Farm.init(context);
         if (!Farm.prefs(context).getBoolean("running", false)) {
             return;
+        }
+        try {
+            Intent g = new Intent(context, GuardService.class);
+            if (Build.VERSION.SDK_INT >= 26) {
+                context.startForegroundService(g);
+            } else {
+                context.startService(g);
+            }
+        } catch (Throwable ignored) {
         }
         try {
             Intent i = new Intent(context, MainActivity.class)

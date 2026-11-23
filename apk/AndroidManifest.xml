@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.waixz.farm"
-    android:versionCode="10006"
-    android:versionName="1.0.6">
+    android:versionCode="10101"
+    android:versionName="1.1.1">
 
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="33" />
 
@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 需要在电脑上一次性授权：「外星仔工具.bat」会自动执行 pm grant -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
 
     <queries>
         <package android:name="com.etalien.booster" />
@@ -44,6 +46,10 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
         </service>
+
+        <service
+            android:name=".GuardService"
+            android:exported="false" />
 
         <receiver
             android:name=".BootReceiver"

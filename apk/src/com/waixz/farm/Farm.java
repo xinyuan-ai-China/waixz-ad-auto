@@ -82,8 +82,13 @@ public final class Farm {
      * 不需要任何存储权限。
      */
     public static void writeStatus() {
+        writeStatus(false);
+    }
+
+    /** force=true 时跳过 3 秒节流：停止/断线这种状态必须立刻落盘。 */
+    public static void writeStatus(boolean force) {
         long now = System.currentTimeMillis();
-        if (now - lastStatusWrite < 3000) {
+        if (!force && now - lastStatusWrite < 3000) {
             return;
         }
         lastStatusWrite = now;
