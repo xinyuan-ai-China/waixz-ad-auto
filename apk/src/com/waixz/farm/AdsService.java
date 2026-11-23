@@ -119,6 +119,7 @@ public class AdsService extends AccessibilityService {
         instance = this;
         Farm.init(this);
         Farm.log("无障碍服务已连接");
+        Farm.lastRootOk = System.currentTimeMillis();
         // 前台保活由 GuardService 负责，这里只管无障碍本身。
         try {
             Intent gi = new Intent(this, GuardService.class);
@@ -288,6 +289,7 @@ public class AdsService extends AccessibilityService {
             return;
         }
         String pkg = str(root.getPackageName());
+        Farm.lastRootOk = System.currentTimeMillis();
 
         if (!TARGET.equals(pkg)) {
             Farm.debug = "phase=" + phase + " pkg=" + shortPkg(pkg) + " (非外星仔)";

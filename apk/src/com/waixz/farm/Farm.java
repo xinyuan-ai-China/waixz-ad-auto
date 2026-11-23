@@ -24,6 +24,9 @@ public final class Farm {
     /** 最近一次「有进展」的时刻（点击广告 / 广告页变化 / 奖励到账），守护进程据此判断卡死 */
     public static volatile long lastProgress = 0;
 
+    /** 最近一次成功读到界面的时刻；长时间读不到说明无障碍连接处于假死状态 */
+    public static volatile long lastRootOk = 0;
+
     /** 调试信息：当前状态机看到的界面，写进 status.json 方便排查 */
     public static volatile String debug = "";
 

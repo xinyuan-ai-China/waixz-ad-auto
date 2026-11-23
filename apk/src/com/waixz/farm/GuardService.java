@@ -104,7 +104,10 @@ public class GuardService extends Service {
         if (!Farm.running) {
             return;
         }
-        if (AdsService.isConnected()) {
+        long nowW = System.currentTimeMillis();
+        // 连接还在但很久读不到界面 → 无障碍连接处于假死状态，也要重绑
+        boolean blind = Farm.lastRootOk > 0 && nowW - Farm.lastRootOk > 120000;
+        if (AdsService.isConnected() && !blind) {
             return;
         }
         long now = SystemClock.elapsedRealtime();
@@ -112,7 +115,12 @@ public class GuardService extends Service {
             return;
         }
         lastRebind = now;
+        if (blind) {
+            Farm.log("无障碍连接异常（读不到界面），重新绑定");
+        }
         rebind();
+        // 给新连接一个观察窗口，避免还没连上就又被判定为假死
+        Farm.lastRootOk = System.currentTimeMillis();
     }
 
     /**
