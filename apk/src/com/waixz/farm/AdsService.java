@@ -293,6 +293,15 @@ public class AdsService extends AccessibilityService {
 
         if (!TARGET.equals(pkg)) {
             Farm.debug = "phase=" + phase + " pkg=" + shortPkg(pkg) + " (非外星仔)";
+            // 通知栏/下拉面板挡在前面：按返回关掉，不要傻等
+            if ("com.android.systemui".equals(pkg)) {
+                if (now - lastBack > 4000) {
+                    lastBack = now;
+                    back();
+                    Farm.log("关闭通知栏/系统界面");
+                }
+                return;
+            }
             if (phase == 1) {
                 if (isHomePkg(pkg)) {
                     // BACK 把 App 切到了后台：不要继续 BACK，重新拉起外星仔
@@ -397,15 +406,25 @@ public class AdsService extends AccessibilityService {
             if (bt.contains("加载失败")) {
                 // 广告源没填充：指数退避，不要一秒点一次把号点废
                 if (now < nextClickAt) {
-                    Farm.phaseText = "广告没填充，" + Math.max(1, (nextClickAt - now + 59999) / 60000)
-                            + " 分钟后再试";
+                    long left = nextClickAt - now;
+                    Farm.phaseText = "广告没填充，" + (left < 60000
+                            ? ((left + 999) / 1000) + " 秒后再试"
+                            : ((left + 59999) / 60000) + " 分钟后再试");
                     return;
                 }
                 noFill++;
-                long waitMs = Math.min(10 * 60 * 1000L, 60 * 1000L << Math.min(noFill - 1, 4));
+                // 刚失败时很快就重试（广告经常一会儿就有货），连续失败才逐步拉长
+                long waitMs = noFill <= 1 ? 15000L
+                        : Math.min(5 * 60 * 1000L, 15000L << Math.min(noFill - 1, 5));
                 nextClickAt = now + waitMs;
-                Farm.phaseText = "广告没填充，" + (waitMs / 60000) + " 分钟后再试";
-                Farm.log("广告加载失败（连续 " + noFill + " 次），" + (waitMs / 60000) + " 分钟后再试");
+                // 关键：失败态的这个按钮本身就是「点击重试」，不点它就不会重新请求广告
+                tapNode(btn);
+                Farm.markProgress();
+                Farm.phaseText = "已点重试，" + (waitMs < 60000
+                        ? (waitMs / 1000) + " 秒后再看"
+                        : (waitMs / 60000) + " 分钟后再看");
+                Farm.log("点「点击重试」（连续失败 " + noFill + " 次），"
+                        + (waitMs / 1000) + " 秒后再看");
                 phase = 2;
                 phaseStart = now;
                 return;
