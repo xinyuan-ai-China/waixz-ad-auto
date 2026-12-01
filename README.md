@@ -5,6 +5,9 @@
 
 **纯 Python + adb，无需 Appium / uiautomator2 / 模拟器 root。**
 
+> 开源地址：https://github.com/xinyuan-ai-China/waixz-ad-auto ｜ MIT License
+> 直接下载安装包：https://github.com/xinyuan-ai-China/waixz-ad-auto/releases/latest
+
 ---
 
 ## 零、一键启动（只用一个 bat，其余都在 APK 里）
