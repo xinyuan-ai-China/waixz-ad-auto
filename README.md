@@ -19,6 +19,10 @@
 **用法：双击桌面的「外星仔」**（或项目里的 `外星仔工具.bat`），选 `1` 启动。
 它会自动完成：起模拟器 → 装最新版 → 授权 → 开无障碍 → 开始看广告。
 
+> `外星仔工具.bat` 会**自动查找 MuMu / adb**（C~J 盘常见安装位置 → 注册表 → PATH），
+> MuMu 装在哪个盘都行，不再要求 `E:\MuMu`；装在冷门位置时设环境变量 `WAIXZ_ADB` 指向
+> `adb.exe` 即可。
+
 菜单里还有：
 
 | 选项 | 作用 |
@@ -103,20 +107,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
 1. 启动 MuMu 模拟器，并确认已登录外星仔加速器。
 2. 确认 ADB 端口（模拟器里「设置 → 关于」或 MuMu 多开器右上角「ADB 端口」）。
-3. 如果端口不是 7555，改 `config.json`：
+3. 如果端口不是 7555，改 `config.json` 的 `serial`。`adb_path` 留空即可：
+   脚本和 `外星仔工具.bat` 会自动在 C~J 盘常见 MuMu 安装位置 / 注册表 / PATH 里找
+   `adb.exe`，**不再要求装在 E 盘**；确实装在冷门位置时再填完整路径：
 
 ```json
 {
   "serial": "127.0.0.1:7555",
-  "adb_path": "E:\\MuMu\\nx_main\\adb.exe"
+  "adb_path": ""
 }
 ```
 
-自检：
+> 也可以设环境变量 `WAIXZ_ADB` 指向 adb.exe，优先级最高。
+
+自检（用自动识别的 adb，或 PATH 里的 adb）：
 
 ```bash
-E:\MuMu\nx_main\adb.exe connect 127.0.0.1:7555
-E:\MuMu\nx_main\adb.exe devices
+adb connect 127.0.0.1:7555
+adb devices
 ```
 
 ---

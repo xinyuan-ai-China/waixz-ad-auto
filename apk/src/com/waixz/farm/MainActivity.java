@@ -198,7 +198,7 @@ public class MainActivity extends Activity {
 
         double total = Farm.gainedMinutes;
         statView.setText("成功 " + Farm.successCount + " 次    失败 " + Farm.failCount
-                + " 次    本次累计 +" + (int) Math.round(total) + " 分钟");
+                + " 次    累计 +" + (int) Math.round(total) + " 分钟");
 
         String[] logs = Farm.logs();
         StringBuilder sb = new StringBuilder();

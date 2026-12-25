@@ -1,5 +1,5 @@
 {
   "serial": "127.0.0.1:7555",
-  "adb_path": "E:\\MuMu\\nx_main\\adb.exe",
-  "note": "serial 就是 MuMu 的 ADB 端口；MuMu 12 单开默认为 127.0.0.1:7555，多开实例依次为 7556/7557…"
+  "adb_path": "",
+  "note": "serial 就是 MuMu 的 ADB 端口；MuMu 12 单开默认为 127.0.0.1:7555，多开实例依次为 7556/7557…。adb_path 留空 = 自动搜索 MuMu/adb（不再绑定 E 盘）；装在非常见位置时再填 adb.exe 完整路径。"
 }

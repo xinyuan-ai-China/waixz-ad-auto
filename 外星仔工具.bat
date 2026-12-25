@@ -2,8 +2,39 @@
 chcp 936 >nul
 setlocal enabledelayedexpansion
 title 外星仔自动看广告 - 控制台
-set "ADB=E:\MuMu\nx_main\adb.exe"
-set "MGR=E:\MuMu\nx_main\MuMuManager.exe"
+REM ---- 自动查找 MuMu / adb（不再写死 E 盘）----
+REM 优先级：环境变量 WAIXZ_ADB -> 各盘符常见安装布局 -> PATH 里的 adb
+set "ADB="
+set "MGR="
+set "MUMAIN="
+if defined WAIXZ_ADB if exist "%WAIXZ_ADB%" set "ADB=%WAIXZ_ADB%"
+for %%D in (C D E F G H I J) do (
+    if not defined ADB if exist "%%D:\MuMu\nx_main\adb.exe" (
+        set "ADB=%%D:\MuMu\nx_main\adb.exe"
+        set "MGR=%%D:\MuMu\nx_main\MuMuManager.exe"
+        set "MUMAIN=%%D:\MuMu\nx_main\MuMuNxMain.exe"
+    )
+    if not defined ADB if exist "%%D:\MuMu\nx_device\15.0\shell\adb.exe" (
+        set "ADB=%%D:\MuMu\nx_device\15.0\shell\adb.exe"
+        set "MGR=%%D:\MuMu\nx_main\MuMuManager.exe"
+        set "MUMAIN=%%D:\MuMu\nx_main\MuMuNxMain.exe"
+    )
+    if not defined ADB if exist "%%D:\Program Files\Netease\MuMuPlayer-12.0\shell\adb.exe" (
+        set "ADB=%%D:\Program Files\Netease\MuMuPlayer-12.0\shell\adb.exe"
+        set "MGR=%%D:\Program Files\Netease\MuMuPlayer-12.0\shell\MuMuManager.exe"
+        set "MUMAIN=%%D:\Program Files\Netease\MuMuPlayer-12.0\MuMuNxMain.exe"
+    )
+)
+if not defined ADB for /f "delims=" %%a in ('where adb 2^>nul') do if not defined ADB set "ADB=%%a"
+if not defined MGR if defined ADB for %%F in ("%ADB%") do (
+    if exist "%%~dpFMuMuManager.exe" set "MGR=%%~dpFMuMuManager.exe"
+    if not defined MGR if exist "%%~dpF..\MuMuManager.exe" set "MGR=%%~dpF..\MuMuManager.exe"
+)
+if defined ADB for %%F in ("%ADB%") do (
+    if not defined MUMAIN if exist "%%~dpFMuMuNxMain.exe" set "MUMAIN=%%~dpFMuMuNxMain.exe"
+    if not defined MUMAIN if exist "%%~dpF..\MuMuNxMain.exe" set "MUMAIN=%%~dpF..\MuMuNxMain.exe"
+    if not defined MUMAIN if exist "%%~dpF..\..\MuMuNxMain.exe" set "MUMAIN=%%~dpF..\..\MuMuNxMain.exe"
+)
 set "DEV=127.0.0.1:7555"
 set "APK=%~dp0apk\waixz-farm.apk"
 set "PKG=com.waixz.farm"
@@ -14,9 +45,10 @@ if /i "%~1"=="stop" set "ARG=1" & goto STOP
 if /i "%~1"=="status" set "ARG=1" & goto STATUS
 if /i "%~1"=="reboot" set "ARG=1" & goto REBOOT
 
-if not exist "%ADB%" (
-    echo [x] 找不到 adb: %ADB%
-    echo     请确认 MuMu 安装在 E:\MuMu
+if not defined ADB (
+    echo [x] 找不到 adb.exe：已自动搜索 C~J 盘的 MuMu 常见安装位置。
+    echo     如果 MuMu 装在其它位置：设置环境变量 WAIXZ_ADB 指向 adb.exe，
+    echo     或编辑本文件顶部的 ADB 路径。
     pause
     exit /b 1
 )
@@ -62,7 +94,7 @@ echo       模拟器没开，正在启动...
 if exist "%MGR%" (
     "%MGR%" control -v 0 launch >nul 2>&1
 ) else (
-    start "" "E:\MuMu\nx_main\MuMuNxMain.exe"
+    if defined MUMAIN start "" "%MUMAIN%"
 )
 set /a N=0
 :WAIT_BOOT

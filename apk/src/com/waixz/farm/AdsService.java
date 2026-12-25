@@ -86,9 +86,10 @@ public class AdsService extends AccessibilityService {
     private long resumeAt;
     private long nextClickAt;
     private int noFill;
+    /** 回首页后等待奖励到账的宽限截止时刻（0 表示没有待校验的失败） */
+    private long pendingFailAt;
     private boolean adSeen;
     private double startMinutes;
-    private double knownMinutes = -1;
     private String homePkg;
 
     private boolean ticking = false;
@@ -345,7 +346,7 @@ public class AdsService extends AccessibilityService {
                 noFill = 0;
                 // 开屏广告没有点按钮，没有「点击前时长」这个基准；
                 // 用上一次在首页读到的时长当基准，否则算出来会是「+700 分钟」这种假数。
-                startMinutes = knownMinutes > 0 ? knownMinutes : 0;
+                startMinutes = Farm.knownMinutes > 0 ? Farm.knownMinutes : 0;
                 // 启动 App 后先弹广告：直接接管，不点按钮
                 phase = 1;
                 phaseStart = now;
@@ -375,6 +376,20 @@ public class AdsService extends AccessibilityService {
         // 对账：奖励可能晚几秒才到账（或上一条广告退出时被漏记），
         // 回到首页时只要时长比已知值增加了，就补记，绝不把奖励落在地上。
         reconcileMinutes(nodes);
+
+        // 刚回首页时奖励可能还没到账：先给宽限期，期间到账算成功；
+        // 到期仍没变才记「无效观看」，且宽限期内不点下一条广告。
+        if (pendingFailAt > 0) {
+            if (now < pendingFailAt) {
+                Farm.phaseText = "等待奖励到账校验（" + ((pendingFailAt - now + 999) / 1000) + " 秒）";
+                return;
+            }
+            pendingFailAt = 0;
+            Farm.failCount++;
+            Farm.log("回到首页但时长没变（当前 " + fmtMinutes(readMinutes(nodes)) + "），记为无效观看");
+            Farm.phaseText = "本次未到账";
+            Farm.save(this);
+        }
 
         AccessibilityNodeInfo btn = byIdSuffix(nodes, "UIADSubmit");
         if (btn != null && now - lastClickBtn > 5000) {
@@ -413,6 +428,7 @@ public class AdsService extends AccessibilityService {
                     return;
                 }
                 noFill++;
+                pendingFailAt = 0; // 明确是广告没填充，不是「无效观看」
                 // 刚失败时很快就重试（广告经常一会儿就有货），连续失败才逐步拉长
                 long waitMs = noFill <= 1 ? 15000L
                         : Math.min(5 * 60 * 1000L, 15000L << Math.min(noFill - 1, 5));
@@ -435,6 +451,7 @@ public class AdsService extends AccessibilityService {
                 return;
             }
             startMinutes = m0;
+            pendingFailAt = 0;
             Farm.phaseText = "点击广告按钮";
             tapNode(btn);
             Farm.markProgress();
@@ -635,21 +652,23 @@ public class AdsService extends AccessibilityService {
         if (m <= 0) {
             return;
         }
-        if (knownMinutes >= 0 && m > knownMinutes + 0.9) {
-            double gained = m - knownMinutes;
+        double known = Farm.knownMinutes;
+        if (known >= 0 && m > known + 0.9) {
+            double gained = m - known;
             if (gained > 60) {
-                knownMinutes = m;
+                Farm.knownMinutes = m;
                 return;
             }
             Farm.successCount++;
             Farm.gainedMinutes += gained;
+            pendingFailAt = 0; // 奖励在宽限期内到账：撤销「无效观看」判定
             Farm.markProgress();
             Farm.log("上一轮广告奖励到账 +" + (int) Math.round(gained) + " 分钟（当前 "
                     + fmtMinutes(m) + "）");
             Farm.phaseText = "补记到账 +" + (int) Math.round(gained) + " 分钟";
             Farm.save(this);
         }
-        knownMinutes = m;
+        Farm.knownMinutes = m;
     }
 
     private void finishAd(List<AccessibilityNodeInfo> nodes, long now) {
@@ -662,9 +681,14 @@ public class AdsService extends AccessibilityService {
         boolean credited = false;
         double gained = m - startMinutes;
         if (startMinutes <= 0) {
-            // 没有基准（比如刚启动就弹了开屏广告），只能对账，不能瞎算增量
+            // 没有基准（刚启动就弹了开屏广告 / 无障碍重绑后接管）：只能对账，不能瞎算增量；
+            // 有之前持久化的时长基准时，照常按增量记账。
             gained = 0;
-            if (now - lastDoneLog > 60000) {
+            int before = Farm.successCount;
+            reconcileMinutes(nodes);
+            if (Farm.successCount > before) {
+                credited = true;
+            } else if (now - lastDoneLog > 60000) {
                 lastDoneLog = now;
                 Farm.log("本次没有起始时长，按对账处理（奖励以时长变化为准）");
             }
@@ -686,7 +710,7 @@ public class AdsService extends AccessibilityService {
             Farm.phaseText = "已到账 +" + (int) Math.round(gained) + " 分钟";
             Farm.save(this);
         }
-        knownMinutes = m;
+        Farm.knownMinutes = m;
 
         if (buttonText(nodes).contains("加载失败")) {
             if (!credited) {
@@ -697,9 +721,10 @@ public class AdsService extends AccessibilityService {
                 }
             }
         } else if (!credited && startMinutes > 0) {
-            Farm.failCount++;
-            Farm.log("回到首页但时长没变（当前 " + fmtMinutes(m) + "），记为无效观看");
-            Farm.phaseText = "本次未到账";
+            // 奖励经常晚几秒才到账：先挂起，宽限期内到账由对账流程记成功；
+            // 超过宽限期仍未到账才记失败（以前一回来就记失败，晚到账就变成又失败又成功）。
+            pendingFailAt = now + 12000;
+            Farm.phaseText = "等待奖励到账校验（12 秒）";
         }
         phase = 2;
         phaseStart = now;
@@ -708,6 +733,7 @@ public class AdsService extends AccessibilityService {
     private void abort(String why) {
         Farm.log("!" + why + "，放弃本条广告");
         Farm.failCount++;
+        pendingFailAt = 0;
         Farm.phaseText = "放弃：" + why;
         phase = 2;
         phaseStart = SystemClock.uptimeMillis();
@@ -744,6 +770,7 @@ public class AdsService extends AccessibilityService {
         maybeLaunch(now);
         phase = 0;
         adSeen = false;
+        pendingFailAt = 0;
         nonHomeSince = 0;
         lastChange = now;
         lastSig = "";
@@ -816,9 +843,16 @@ public class AdsService extends AccessibilityService {
     }
 
     private boolean tapText(List<AccessibilityNodeInfo> nodes, String text) {
+        // 先按文字找，再按 content-desc 找：不少广告的「跳过」/关闭按钮只有 content-desc
         for (AccessibilityNodeInfo n : nodes) {
             CharSequence t = n.getText();
             if (t != null && t.toString().contains(text) && isVisible(n)) {
+                return tapNode(n);
+            }
+        }
+        for (AccessibilityNodeInfo n : nodes) {
+            CharSequence d = n.getContentDescription();
+            if (d != null && d.toString().contains(text) && isVisible(n)) {
                 return tapNode(n);
             }
         }
@@ -840,8 +874,15 @@ public class AdsService extends AccessibilityService {
         return false;
     }
 
-    /** Sigmob 等 SDK 的关闭按钮是顶部的小图标，没有文字。 */
+    /**
+     * Sigmob 等 SDK 的关闭按钮是顶部的小图标，没有文字。
+     * 以前取第一个「可见的小节点」就点，常常点到顶部无关的标签/倒计时（点了没反应，
+     * 连点 3 次后直接按返回退出，奖励也就没了）。现在按「可点击 / desc 是关闭 / 图片类」
+     * 打分挑最像关闭按钮的那个；找不到像的宁可走盲点兜底。
+     */
     private boolean tapTopClose(List<AccessibilityNodeInfo> nodes) {
+        AccessibilityNodeInfo best = null;
+        int bestScore = Integer.MIN_VALUE;
         for (AccessibilityNodeInfo n : nodes) {
             if (!n.isClickable() && !n.isVisibleToUser()) {
                 continue;
@@ -854,11 +895,36 @@ public class AdsService extends AccessibilityService {
             if (r.top > 220) {
                 continue;
             }
-            if (tap(r.centerX(), r.centerY())) {
-                return true;
+            int score = 0;
+            CharSequence d = n.getContentDescription();
+            String ds = d == null ? "" : d.toString().toLowerCase();
+            if (ds.contains("关闭") || ds.contains("close") || ds.contains("跳过")
+                    || ds.contains("skip") || ds.contains("取消") || ds.contains("cancel")) {
+                score += 100;
+            }
+            if (n.isClickable()) {
+                score += 10;
+            }
+            CharSequence t = n.getText();
+            if (t != null && t.length() > 0) {
+                // 有文字的顶部节点（标签、倒计时、广告标识）大概率不是关闭按钮
+                score -= 20;
+            }
+            String cls = str(n.getClassName());
+            if (cls.endsWith("ImageButton")) {
+                score += 8;
+            } else if (cls.endsWith("ImageView")) {
+                score += 5;
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                best = n;
             }
         }
-        return false;
+        if (best == null || bestScore < 0) {
+            return false;
+        }
+        return tapNode(best);
     }
 
     private boolean containsText(List<AccessibilityNodeInfo> nodes, String text) {

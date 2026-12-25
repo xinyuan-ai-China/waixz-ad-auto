@@ -41,7 +41,15 @@ public class KeepAliveJobService extends JobService {
         }
         Farm.running = true;
         Farm.log("定时自检：确保无障碍在线");
-        A11y.rebind(this);
+        // 只有真的掉线（或读不到界面假死）才重绑：连接健康时强行重绑会把
+        // AdsService 拆掉重建，正在看的广告白看、对账基准丢失，表现为「经常性失败」。
+        boolean blind = Farm.lastRootOk > 0
+                && System.currentTimeMillis() - Farm.lastRootOk > 120000;
+        if (!AdsService.isConnected() || blind) {
+            A11y.rebind(this);
+        } else {
+            Farm.log("定时自检：无障碍在线，无需重绑");
+        }
         try {
             startForegroundService(new Intent(this, GuardService.class));
         } catch (Throwable ignored) {

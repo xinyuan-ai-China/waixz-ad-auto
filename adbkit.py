@@ -59,19 +59,60 @@ class Adb:
     # ---------- 基础设施 ----------
     @staticmethod
     def _find_adb() -> str:
-        candidates = [
-            r"E:\MuMu\nx_main\adb.exe",
-            r"E:\MuMu\nx_device\15.0\shell\adb.exe",
-            r"C:\Program Files\Netease\MuMuPlayer-12.0\shell\adb.exe",
-        ]
+        """自动找 adb.exe：环境变量 → 自动扫盘（MuMu 常见安装布局）→ 注册表 → PATH。
+
+        不再写死 E:\\MuMu：换台电脑 / MuMu 装在别的盘也能直接用。
+        config.json 里填了 adb_path 时优先用它（由调用方传入）。
+        """
+        import os
+        env = os.environ.get("WAIXZ_ADB", "").strip('" ')
+        if env and os.path.isfile(env):
+            return env
+        candidates: list[str] = []
+        # 1) 各盘符下的 MuMu 常见布局（含装在盘根目录 / 自定义目录的情况）
+        for d in "CDEFGHIJ":
+            candidates += [
+                rf"{d}:\MuMu\nx_main\adb.exe",
+                rf"{d}:\MuMu\nx_device\15.0\shell\adb.exe",
+                rf"{d}:\MuMu\shell\adb.exe",
+                rf"{d}:\Program Files\Netease\MuMuPlayer-12.0\shell\adb.exe",
+                rf"{d}:\Program Files\Netease\MuMu Player 12\shell\adb.exe",
+                rf"{d}:\Program Files (x86)\Netease\MuMuPlayer-12.0\shell\adb.exe",
+            ]
+        # 2) 注册表里登记的安装位置（MuMu 的卸载信息）
+        for hive in (r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+                     r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"):
+            try:
+                import winreg
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, hive) as root:
+                    for i in range(winreg.QueryInfoKey(root)[0]):
+                        try:
+                            name = winreg.EnumKey(root, i)
+                            with winreg.OpenKey(root, name) as sub:
+                                disp = str(winreg.QueryValueEx(sub, "DisplayName")[0])
+                                if "mumu" not in disp.lower():
+                                    continue
+                                loc = str(winreg.QueryValueEx(sub, "InstallLocation")[0]).strip('" ')
+                                if loc:
+                                    candidates += [
+                                        os.path.join(loc, "shell", "adb.exe"),
+                                        os.path.join(loc, "nx_main", "adb.exe"),
+                                        os.path.join(loc, "adb.exe"),
+                                    ]
+                        except OSError:
+                            continue
+            except OSError:
+                continue
         for c in candidates:
-            import os
             if os.path.isfile(c):
                 return c
         found = shutil.which("adb")
         if found:
             return found
-        raise AdbError("找不到 adb.exe，请在 config.json 里手动填 adb_path")
+        raise AdbError(
+            "找不到 adb.exe：请确认已安装 MuMu 模拟器；若装在非默认位置，"
+            "请在 config.json 的 adb_path 填 adb.exe 完整路径（或设置环境变量 WAIXZ_ADB）"
+        )
 
     def _run(self, *args: str, timeout: int = 25) -> str:
         cmd = [self.adb, "-s", self.serial, *args]

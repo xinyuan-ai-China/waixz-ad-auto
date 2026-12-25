@@ -27,11 +27,18 @@ public final class Farm {
     /** 最近一次成功读到界面的时刻；长时间读不到说明无障碍连接处于假死状态 */
     public static volatile long lastRootOk = 0;
 
+    /**
+     * 首页「可暂停时长」的最近一次读数（分钟）。放这里而不是 AdsService 实例里，
+     * 是因为无障碍重绑会让 AdsService 重建，实例字段会丢，对账就失去基准。
+     * 同时持久化到 SharedPreferences，进程被回收也不丢。
+     */
+    public static volatile double knownMinutes = -1;
+
     /** 调试信息：当前状态机看到的界面，写进 status.json 方便排查 */
     public static volatile String debug = "";
 
     /** 广告最短观看秒数，与桌面脚本的 --hold 一致 */
-    public static volatile int holdSeconds = 50;
+    public static volatile int holdSeconds = 60;
 
     private static final ArrayDeque<String> LOGS = new ArrayDeque<>();
     private static final int LOG_MAX = 60;
@@ -39,6 +46,7 @@ public final class Farm {
 
     private static Context app;
     private static long lastStatusWrite = 0;
+    private static boolean statsLoaded = false;
 
     private Farm() {
     }
@@ -46,6 +54,16 @@ public final class Farm {
     public static void init(Context c) {
         if (c != null) {
             app = c.getApplicationContext();
+        }
+        if (!statsLoaded && app != null) {
+            // 进程重启后恢复计数与对账基准，避免「失败/成功次数」和已赚时长清零、
+            // 以及重绑后丢掉首页时长基准导致下一条广告奖励对不上账。
+            SharedPreferences p = prefs(app);
+            successCount = p.getInt("success", 0);
+            failCount = p.getInt("fail", 0);
+            gainedMinutes = p.getFloat("gained", 0f);
+            knownMinutes = p.getFloat("known", -1f);
+            statsLoaded = true;
         }
     }
 
@@ -72,8 +90,14 @@ public final class Farm {
     }
 
     public static void save(Context c) {
+        if (c == null) {
+            return;
+        }
         prefs(c).edit()
                 .putInt("success", successCount)
+                .putInt("fail", failCount)
+                .putFloat("gained", (float) gainedMinutes)
+                .putFloat("known", (float) knownMinutes)
                 .putString("phase", phaseText)
                 .apply();
     }
@@ -95,6 +119,15 @@ public final class Farm {
             return;
         }
         lastStatusWrite = now;
+        if (app != null) {
+            // 跟着状态文件一起落盘（3 秒节流），进程被回收/重绑后计数和对账基准都不丢
+            prefs(app).edit()
+                    .putInt("success", successCount)
+                    .putInt("fail", failCount)
+                    .putFloat("gained", (float) gainedMinutes)
+                    .putFloat("known", (float) knownMinutes)
+                    .apply();
+        }
         File dir = filesDir();
         if (dir == null) {
             return;
